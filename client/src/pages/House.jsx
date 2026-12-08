@@ -45,8 +45,28 @@ function enterLeague(slug) {
 // Front-door tiles: the viewer's own leagues, grouped into sport sections.
 // This is what makes House a hub (pick a sport → enter that league) rather than
 // a stats-only page. Sourced from the live client sport registry for emoji/name.
+function NewLeagueButton() {
+  return (
+    <Link to="/leagues/new" className="btn btn-primary text-sm whitespace-nowrap flex-shrink-0">
+      + New league
+    </Link>
+  );
+}
+
 function LeagueTiles({ leagues }) {
-  if (!leagues?.length) return null;
+  // No leagues yet → a clear first step instead of nothing.
+  if (!leagues?.length) {
+    return (
+      <div className="card mb-8 text-center py-8">
+        <div className="text-4xl mb-2" aria-hidden="true">🏆</div>
+        <h2 className="font-display text-2xl mb-1" style={{ color: 'var(--color-text-primary)' }}>Start your first league</h2>
+        <p className="font-ui text-sm mb-4" style={{ color: 'var(--color-text-secondary)' }}>
+          Pick a sport, name it, and invite your crew.
+        </p>
+        <Link to="/leagues/new" className="btn btn-primary">+ Create a league</Link>
+      </div>
+    );
+  }
   const bySport = leagues.reduce((acc, l) => {
     const key = l.sport || DEFAULT_SPORT;
     (acc[key] ||= []).push(l);
@@ -56,8 +76,14 @@ function LeagueTiles({ leagues }) {
 
   return (
     <div className="mb-8">
-      <h2 className="font-display text-2xl mb-1" style={{ color: 'var(--color-primary)' }}>Your Leagues</h2>
-      <p className="font-ui text-sm mb-4" style={{ color: 'var(--color-text-secondary)' }}>Pick a sport to jump in.</p>
+      {/* Creating a league lives right here — it used to be buried in menus. */}
+      <div className="flex items-start justify-between gap-3 mb-4">
+        <div>
+          <h2 className="font-display text-2xl mb-1" style={{ color: 'var(--color-primary)' }}>Your Leagues</h2>
+          <p className="font-ui text-sm" style={{ color: 'var(--color-text-secondary)' }}>Pick a sport to jump in.</p>
+        </div>
+        <NewLeagueButton />
+      </div>
       <div className="space-y-4">
         {sportKeys.map((sportKey) => (
           <div key={sportKey}>
@@ -129,7 +155,10 @@ export default function House() {
   if (!ownerId) {
     return <div className="max-w-3xl mx-auto card text-center font-ui">Sign in to see your house standings.</div>;
   }
-  if (loading) {
+  // `!data` too: on a fresh load of /house the user arrives after the first
+  // render, so there's one render with an owner but no fetch started yet —
+  // destructuring null data there blanked the whole page.
+  if (loading || (!data && !error)) {
     return <div className="max-w-3xl mx-auto card text-center font-ui" style={{ color: 'var(--color-text-secondary)' }}>Loading house…</div>;
   }
   if (error) {
