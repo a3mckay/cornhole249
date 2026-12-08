@@ -72,7 +72,9 @@ export const SPORTS = {
       themeColor: '#2A1418',
       favicon: '/favicon-euchre.svg',
     },
-    icons: { games: '♠️' },
+    // Line-drawn spade (BottomNav SPORT_TAB_SVGS) — the ♠️ emoji is black and
+    // disappeared on the dark oxblood bar.
+    icons: { games: { svg: 'spade' } },
   },
 };
 

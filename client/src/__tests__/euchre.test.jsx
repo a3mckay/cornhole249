@@ -21,7 +21,7 @@ describe('euchre registry + rules (client mirror)', () => {
     expect(formatLabel('euchre', '2v2')).toBe('Partnerships');
     expect(SPORTS.euchre.accent.primary).toBe('#8E1B2C');
     expect(SPORTS.euchre.chrome.favicon).toBe('/favicon-euchre.svg');
-    expect(SPORTS.euchre.icons.games).toBe('♠️');
+    expect(SPORTS.euchre.icons.games).toEqual({ svg: 'spade' });
   });
 
   test('matches the server rules', () => {
