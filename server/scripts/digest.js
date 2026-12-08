@@ -33,6 +33,7 @@ const { getDb, runMigrations, sql } = require('../db');
 const { isPro }               = require('../lib/plan');
 const { sendDigestEmail }     = require('../lib/email');
 const Anthropic               = require('@anthropic-ai/sdk');
+const { getSport, hasFormat, formatLabel } = require('../lib/sports');
 
 // ── Week-label helper ─────────────────────────────────────────────────────────
 // Digest runs Monday 08:00. "This week" = the 7 days just completed (Mon–Sun).
@@ -47,7 +48,7 @@ function weekLabel() {
 // ── LLM copy generator ────────────────────────────────────────────────────────
 // Generates one preheader + intro paragraph per league (not per recipient).
 // Falls back gracefully if ANTHROPIC_API_KEY is missing or the call fails.
-async function generateLeagueCopy({ leagueName, games, highlights, weekLabel }) {
+async function generateLeagueCopy({ leagueName, sportName = 'cornhole', games, highlights, weekLabel }) {
   if (!process.env.ANTHROPIC_API_KEY) return { preheader: null, intro: null };
 
   const { streakLeader, biggestMargin, topPlayer, topWins } = highlights;
@@ -73,7 +74,7 @@ async function generateLeagueCopy({ leagueName, games, highlights, weekLabel }) 
       max_tokens: 200,
       messages: [{
         role: 'user',
-        content: `You are writing copy for a weekly cornhole league email digest.
+        content: `You are writing copy for a weekly ${sportName} league email digest.
 
 League: ${leagueName}
 Week: ${weekLabel}
@@ -243,6 +244,8 @@ async function processLeague(league, db, label) {
   }
 
   // ── 4. Standings — 1v1 top 5 and 2v2 top 5 ──────────────────────────────
+  // gameType null = every game in the league (partners-only sports have no
+  // 1v1 games, so their individual table covers all games).
   async function standingsFor(gameType) {
     const { rows } = await sql`
       SELECT
@@ -255,7 +258,7 @@ async function processLeague(league, db, label) {
       JOIN games g ON gp.game_id = g.id
       JOIN users u ON gp.user_id = u.id
       WHERE g.league_id = ${league.id}
-        AND g.game_type = ${gameType}
+        ${gameType ? sql`AND g.game_type = ${gameType}` : sql``}
       GROUP BY gp.user_id, u.display_name
       HAVING COUNT(*) >= 1
       ORDER BY SUM(gp.is_winner::int) DESC, COUNT(*) DESC
@@ -271,14 +274,20 @@ async function processLeague(league, db, label) {
     }));
   }
 
-  const [standings1v1, standings2v2] = await Promise.all([
-    standingsFor('1v1'),
-    standingsFor('2v2'),
-  ]);
+  // Sections follow the sport: 1v1 + 2v2 normally; a partners-only sport gets
+  // one individual table over all its games (labelled "Players").
+  const partnersOnly = !hasFormat(league.sport, '1v1');
+  const [standings1v1, standings2v2] = partnersOnly
+    ? [await standingsFor(null), []]
+    : await Promise.all([standingsFor('1v1'), standingsFor('2v2')]);
+  const standingsLabels = partnersOnly
+    ? { first: formatLabel(league.sport, 'players'), firstType: 'players', second: null, secondType: null }
+    : { first: formatLabel(league.sport, '1v1'), firstType: null, second: formatLabel(league.sport, '2v2'), secondType: '2v2' };
 
   // ── 5. LLM-generated copy (once per league) ──────────────────────────────
   const { preheader, intro } = await generateLeagueCopy({
     leagueName: league.name,
+    sportName: getSport(league.sport).displayName.toLowerCase(),
     games,
     highlights: { streakLeader, biggestMargin, topPlayer, topWins },
     weekLabel:  label,
@@ -314,6 +323,7 @@ async function processLeague(league, db, label) {
         highlights: { streakLeader, biggestMargin, topPlayer, topWins },
         standings1v1,
         standings2v2,
+        standingsLabels,
         preheader,
         intro,
         weekLabel: label,
@@ -334,7 +344,7 @@ async function main() {
 
   // Find all leagues that might be Pro (exclude definitely-free ones with no override)
   const { rows: candidates } = await sql`
-    SELECT id, slug, name, plan, plan_override,
+    SELECT id, slug, name, sport, plan, plan_override,
            stripe_subscription_id, stripe_current_period_end
     FROM leagues
     WHERE plan != 'free' OR plan_override IS NOT NULL

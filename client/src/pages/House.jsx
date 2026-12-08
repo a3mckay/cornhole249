@@ -3,7 +3,7 @@ import { useParams, Link } from 'react-router-dom';
 import { houseApi } from '../api';
 import { useAuth } from '../hooks/useAuth';
 import { leaguePath } from '../contexts/LeagueContext';
-import { getSport, DEFAULT_SPORT } from '../sports';
+import { getSport, DEFAULT_SPORT, SPORTS } from '../sports';
 
 // Cross-sport "house" landing. /house/:ownerId = all leagues that user owns;
 // your own /house = every league you belong to. Aggregated across every sport.
@@ -13,9 +13,12 @@ import { getSport, DEFAULT_SPORT } from '../sports';
 // Sport-agnostic by design: this page renders whatever sports the API reports
 // in `data.sports`; adding a sport needs zero changes here.
 
-const SPORT_EMOJI = { cornhole: '🌽', pool: '🎱', pingpong: '🏓', crokinole: '🪙', cribbage: '🃏', euchre: '♠️' };
+// Emoji + name come from the live sport registry (no hardcoded per-sport map).
+function sportEmoji(s) {
+  return SPORTS[s]?.emoji || '🎯';
+}
 function sportLabel(s) {
-  return `${SPORT_EMOJI[s] || '🎯'} ${s.charAt(0).toUpperCase() + s.slice(1)}`;
+  return `${sportEmoji(s)} ${SPORTS[s]?.displayName || (s.charAt(0).toUpperCase() + s.slice(1))}`;
 }
 
 // Identity heuristic: the real name (display_name) always leads — we never show
@@ -167,7 +170,7 @@ export default function House() {
                 <span className="font-display text-lg w-6 text-center" style={{ color: 'var(--color-primary)' }}>{r.rank}</span>
                 <span style={{ color: 'var(--color-text-primary)' }}>{playerName(r)}<Nick p={r} /></span>
                 <span className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
-                  {Object.entries(r.per_sport || {}).map(([s, p]) => `${SPORT_EMOJI[s] || '🎯'} ${p}%`).join('  ')}
+                  {Object.entries(r.per_sport || {}).map(([s, p]) => `${sportEmoji(s)} ${p}%`).join('  ')}
                 </span>
               </div>
               <span className="font-display text-lg" style={{ color: 'var(--color-text-primary)' }}>{r.avg_win_pct}%</span>

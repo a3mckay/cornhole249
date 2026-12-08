@@ -5,7 +5,7 @@ const { requireAuth, requireAdmin } = require('../middleware/auth');
 const { evaluateAchievements } = require('../lib/achievements');
 const { recalculateAllElosBySport } = require('../lib/elo');
 const { persistSportRatings } = require('../lib/sportRatings');
-const { DEFAULT_SPORT, getSport } = require('../lib/sports');
+const { DEFAULT_SPORT, getSport, allowedGameTypes } = require('../lib/sports');
 const { gameFitsMatch, parseIds } = require('../lib/matches');
 const { recomputeMatch } = require('../lib/matchSync');
 const { fetchWeatherForGame } = require('./weather');
@@ -250,21 +250,33 @@ router.post('/', requireAuth, async (req, res) => {
     // outdoor so existing/unknown sports keep fetching weather (cornhole = true).
     const isOutdoor = getSport(leagueSport).outdoor !== false;
 
-    const allowedTypes = isPool ? ['1v1', '2v2', 'cutthroat'] : ['1v1', '2v2'];
+    // Allowed game types come from the sport registry (pool adds 'cutthroat';
+    // a partners-only sport lists just '2v2').
+    const allowedTypes = allowedGameTypes(leagueSport);
     if (!game_type || !allowedTypes.includes(game_type)) {
       return res.status(400).json({ error: 'Invalid game_type' });
     }
-    if (isPool && game_variant && !['eight_ball', 'nine_ball', 'cutthroat', 'straight_pool'].includes(game_variant)) {
+    const sportVariants = getSport(leagueSport).variants; // null = single-variant sport
+    if (sportVariants && game_variant && !sportVariants.includes(game_variant)) {
       return res.status(400).json({ error: 'Invalid game_variant' });
     }
     if (!team1 || !team2 || !Array.isArray(team1) || !Array.isArray(team2)) {
       return res.status(400).json({ error: 'team1 and team2 required as arrays' });
     }
 
+    // Team sizes must match the format (cutthroat's 1-vs-2 shape is checked below).
+    const TEAM_SIZE = { '1v1': 1, '2v2': 2 };
+    if (TEAM_SIZE[game_type] && (team1.length !== TEAM_SIZE[game_type] || team2.length !== TEAM_SIZE[game_type])) {
+      return res.status(400).json({ error: `${game_type} needs exactly ${TEAM_SIZE[game_type]} player${TEAM_SIZE[game_type] === 1 ? '' : 's'} per team` });
+    }
+
     const t1Ids = team1.map((p) => p.user_id);
     const t2Ids = team2.map((p) => p.user_id);
     if (t1Ids.filter((id) => t2Ids.includes(id)).length > 0) {
       return res.status(400).json({ error: 'A player cannot be on both teams' });
+    }
+    if (new Set([...t1Ids, ...t2Ids]).size !== t1Ids.length + t2Ids.length) {
+      return res.status(400).json({ error: 'A player cannot appear twice in one game' });
     }
 
     // Match attachment (WS-G): the game must belong to an open match in this
@@ -333,7 +345,7 @@ router.post('/', requireAuth, async (req, res) => {
         ? eight_ball_end_condition
         : null;
     // Persisted variant + per-loser balls_remaining helpers.
-    const persistVariant = isPool ? (game_variant || null) : null;
+    const persistVariant = sportVariants ? (game_variant || null) : null;
     const loserBalls = (isPool && game_variant === 'eight_ball') ? validatedBallsRemaining : null;
 
     // Cutthroat finish placement: winner = 1, the two losers are 2 (runner-up)
@@ -375,7 +387,8 @@ router.post('/', requireAuth, async (req, res) => {
     // ── Custom rules validation ──────────────────────────────────────────────
     const leagueRules = league.rules;
     const customRules = league.custom_rules_json;
-    if (!isCutthroat && leagueRules === 'custom' && customRules) {
+    // Custom point rules only exist for sports with the scoringRules capability.
+    if (!isCutthroat && getSport(leagueSport).scoringRules && leagueRules === 'custom' && customRules) {
       const target = customRules.target_score;
       const winBy  = customRules.win_by ?? 1;
       const winner = Math.max(t1Score, t2Score);
@@ -638,7 +651,11 @@ router.patch('/:id', requireAdmin, async (req, res) => {
 
     if (played_at !== undefined) updates.played_at = played_at;
     if (venue_id !== undefined) updates.venue_id = venue_id || null;
-    if (game_type !== undefined) updates.game_type = game_type;
+    // The format is fixed by who played (team sizes) — changing it here would
+    // leave e.g. a "1v1" with four participants. The edit form never sends it.
+    if (game_type !== undefined && game_type !== game.game_type) {
+      return res.status(400).json({ error: "A game's format can't be changed — delete it and log it again" });
+    }
     // 8-ball foul loss (loser sank the 8 early / scratched on it). Display-only.
     if (eight_ball_end_condition !== undefined && game.game_variant === 'eight_ball') {
       if (![null, '', 'sunk', 'scratch'].includes(eight_ball_end_condition)) {
@@ -658,7 +675,10 @@ router.patch('/:id', requireAdmin, async (req, res) => {
       if (isNaN(s1) || isNaN(s2) || s1 < 0 || s2 < 0) {
         return res.status(400).json({ error: 'Scores must be non-negative integers' });
       }
-      if (s1 > 10 || s2 > 10) return res.status(400).json({ error: 'Maximum score is 10 (Hamilton rules)' });
+      // Same ceiling as logging a game. (This used to cap edits at 10 "Hamilton
+      // rules", which blocked fixing any ACA 21-point game, Hamilton overtime
+      // like 12–11, or a pool/straight-pool score.)
+      if (s1 > 99 || s2 > 99) return res.status(400).json({ error: 'Score seems too high' });
       if (s1 === s2) return res.status(400).json({ error: 'Games cannot end in a tie' });
 
       const t1Won = s1 > s2;

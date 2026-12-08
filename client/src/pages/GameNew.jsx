@@ -4,7 +4,7 @@ import { gamesApi, venuesApi, usersApi } from '../api';
 import { useAuth } from '../hooks/useAuth';
 import { useLeague, useLeaguePath } from '../contexts/LeagueContext';
 import { capture } from '../lib/analytics';
-import { getSport, EIGHT_BALL_END_CONDITIONS } from '../sports';
+import { getSport, EIGHT_BALL_END_CONDITIONS, sportFormats } from '../sports';
 
 function PlayerSelect({ players, value, onChange, exclude, label, loading }) {
   // Convert all IDs to numbers for a type-safe comparison
@@ -55,7 +55,13 @@ export default function GameNew({ onAchievement }) {
   const [poolWinner, setPoolWinner] = useState('team1'); // win/loss mode: which team won
   const [runnerUp, setRunnerUp] = useState('p1'); // cutthroat: which loser finished 2nd ('p1'|'p2')
 
-  const [gameType, setGameType] = useState('1v1');
+  // Formats this sport plays (cornhole: 1v1/2v2; a partners-only sport: 2v2).
+  const formats = sportFormats(sport);
+  const [gameType, setGameType] = useState(formats[0]);
+  // The sport loads asynchronously — keep the chosen type one it plays.
+  useEffect(() => {
+    if (!formats.includes(gameType)) setGameType(formats[0]);
+  }, [formats.join(',')]); // eslint-disable-line react-hooks/exhaustive-deps
   const [t1p1, setT1p1] = useState('');
   const [t1p2, setT1p2] = useState('');
   const [t2p1, setT2p1] = useState('');
@@ -314,7 +320,7 @@ export default function GameNew({ onAchievement }) {
             match hands off to the match setup — keeps one "Log a Game" entry. */}
         {step === 1 && (
           <div className="flex gap-2 mb-5">
-            <div className="flex-1 p-3 rounded-xl border-2 text-center" style={{ borderColor: 'var(--color-primary)', background: 'rgba(31,92,61,0.08)' }}>
+            <div className="flex-1 p-3 rounded-xl border-2 text-center" style={{ borderColor: 'var(--color-primary)', background: 'color-mix(in srgb, var(--color-primary) 8%, transparent)' }}>
               <div className="font-display text-base" style={{ color: 'var(--color-text-primary)' }}>🎯 Single game</div>
               <div className="text-xs font-ui" style={{ color: 'var(--color-text-secondary)' }}>Log one result</div>
             </div>
@@ -335,13 +341,13 @@ export default function GameNew({ onAchievement }) {
           <div>
             <h2 className="font-display text-2xl mb-4" style={{ color: 'var(--color-text-primary)' }}>Select Game Type</h2>
             <div className="grid grid-cols-2 gap-4">
-              {['1v1', '2v2'].map((t) => (
+              {formats.map((t) => (
                 <button
                   key={t}
                   onClick={() => setGameType(t)}
                   className={`p-6 rounded-2xl border-2 text-center transition-all ${gameType === t ? 'border-primary' : 'border-border'}`}
                   style={{
-                    background: gameType === t ? 'rgba(58,107,53,0.08)' : 'var(--color-surface)',
+                    background: gameType === t ? 'color-mix(in srgb, var(--color-primary) 8%, transparent)' : 'var(--color-surface)',
                     borderColor: gameType === t ? 'var(--color-primary)' : 'var(--color-border)',
                   }}
                 >
@@ -369,7 +375,7 @@ export default function GameNew({ onAchievement }) {
                   onClick={() => setGameVariant(v.key)}
                   className={`p-4 rounded-2xl border-2 text-center transition-all ${gameVariant === v.key ? 'border-primary' : 'border-border'}`}
                   style={{
-                    background: gameVariant === v.key ? 'rgba(31,92,61,0.10)' : 'var(--color-surface)',
+                    background: gameVariant === v.key ? 'color-mix(in srgb, var(--color-primary) 10%, transparent)' : 'var(--color-surface)',
                     borderColor: gameVariant === v.key ? 'var(--color-primary)' : 'var(--color-border)',
                   }}
                 >
@@ -391,7 +397,7 @@ export default function GameNew({ onAchievement }) {
                       onClick={() => setPoolDoubles(f.k)}
                       className={`p-4 rounded-2xl border-2 text-center transition-all ${poolDoubles === f.k ? 'border-primary' : 'border-border'}`}
                       style={{
-                        background: poolDoubles === f.k ? 'rgba(31,92,61,0.10)' : 'var(--color-surface)',
+                        background: poolDoubles === f.k ? 'color-mix(in srgb, var(--color-primary) 10%, transparent)' : 'var(--color-surface)',
                         borderColor: poolDoubles === f.k ? 'var(--color-primary)' : 'var(--color-border)',
                       }}
                     >
@@ -403,7 +409,7 @@ export default function GameNew({ onAchievement }) {
               </div>
             )}
             {isCutthroat && (
-              <div className="mt-4 p-3 rounded-xl text-sm font-ui" style={{ background: 'rgba(31,92,61,0.07)', border: '1px solid rgba(31,92,61,0.2)', color: 'var(--color-text-secondary)' }}>
+              <div className="mt-4 p-3 rounded-xl text-sm font-ui" style={{ background: 'color-mix(in srgb, var(--color-primary) 7%, transparent)', border: '1px solid color-mix(in srgb, var(--color-primary) 20%, transparent)', color: 'var(--color-text-secondary)' }}>
                 🔪 Cutthroat: pick the <strong>winner</strong> first, then the two players who lost. No scores recorded.
               </div>
             )}
@@ -423,7 +429,7 @@ export default function GameNew({ onAchievement }) {
             {raceActive && (
               <div
                 className="mb-4 px-3 py-2 rounded-xl text-sm font-ui flex items-center gap-2"
-                style={{ background: 'rgba(31,92,61,0.08)', border: '1px solid rgba(31,92,61,0.2)', color: 'var(--color-primary)' }}
+                style={{ background: 'color-mix(in srgb, var(--color-primary) 8%, transparent)', border: '1px solid color-mix(in srgb, var(--color-primary) 20%, transparent)', color: 'var(--color-primary)' }}
               >
                 <span>🎱</span>
                 <span>Race to <strong>{raceToTarget}</strong> — the winner should reach {raceToTarget} racks.</span>
@@ -511,7 +517,7 @@ export default function GameNew({ onAchievement }) {
                       onClick={() => setRunnerUp(r.key)}
                       className="p-3 rounded-2xl border-2 text-center transition-all font-display text-lg"
                       style={{
-                        background: runnerUp === r.key ? 'rgba(31,92,61,0.10)' : 'var(--color-surface)',
+                        background: runnerUp === r.key ? 'color-mix(in srgb, var(--color-primary) 10%, transparent)' : 'var(--color-surface)',
                         borderColor: runnerUp === r.key ? 'var(--color-primary)' : 'var(--color-border)',
                         color: 'var(--color-text-primary)',
                       }}
@@ -541,7 +547,7 @@ export default function GameNew({ onAchievement }) {
                       onClick={() => setPoolWinner(w.key)}
                       className="p-4 rounded-2xl border-2 text-center transition-all font-display text-lg"
                       style={{
-                        background: poolWinner === w.key ? 'rgba(31,92,61,0.10)' : 'var(--color-surface)',
+                        background: poolWinner === w.key ? 'color-mix(in srgb, var(--color-primary) 10%, transparent)' : 'var(--color-surface)',
                         borderColor: poolWinner === w.key ? 'var(--color-primary)' : 'var(--color-border)',
                         color: 'var(--color-text-primary)',
                       }}
@@ -555,7 +561,7 @@ export default function GameNew({ onAchievement }) {
 
             {/* 8-ball extras: how it ended + loser's balls left on the table */}
             {isPool && gameVariant === 'eight_ball' && (
-              <div className="mb-4 p-3 rounded-xl" style={{ background: 'rgba(31,92,61,0.06)', border: '1px solid rgba(31,92,61,0.18)' }}>
+              <div className="mb-4 p-3 rounded-xl" style={{ background: 'color-mix(in srgb, var(--color-primary) 6%, transparent)', border: '1px solid color-mix(in srgb, var(--color-primary) 18%, transparent)' }}>
                 <div className="text-sm font-ui font-bold mb-2" style={{ color: 'var(--color-primary)' }}>🎱 8-Ball details (optional)</div>
                 <div className="flex flex-col gap-3">
                   <div>
@@ -573,7 +579,7 @@ export default function GameNew({ onAchievement }) {
                           }}
                           className="p-2 rounded-lg border-2 text-sm font-ui transition-all"
                           style={{
-                            background: endCondition === c.key ? 'rgba(31,92,61,0.12)' : 'var(--color-surface)',
+                            background: endCondition === c.key ? 'color-mix(in srgb, var(--color-primary) 12%, transparent)' : 'var(--color-surface)',
                             borderColor: endCondition === c.key ? 'var(--color-primary)' : 'var(--color-border)',
                             color: 'var(--color-text-primary)',
                           }}
@@ -606,7 +612,7 @@ export default function GameNew({ onAchievement }) {
             {leagueRules === 'custom' && customRules && (
               <div
                 className="mb-3 p-3 rounded-xl text-sm font-ui"
-                style={{ background: 'rgba(58,107,53,0.07)', border: '1px solid rgba(58,107,53,0.2)', color: 'var(--color-text-secondary)' }}
+                style={{ background: 'color-mix(in srgb, var(--color-primary) 7%, transparent)', border: '1px solid color-mix(in srgb, var(--color-primary) 20%, transparent)', color: 'var(--color-text-secondary)' }}
               >
                 <div className="font-semibold mb-1" style={{ color: 'var(--color-primary)' }}>📋 Custom Rules</div>
                 <div className="flex flex-wrap gap-x-4 gap-y-0.5 text-xs">
@@ -686,7 +692,7 @@ export default function GameNew({ onAchievement }) {
                     />
                     {isOutdoor && (
                       <>
-                        <div className="p-3 rounded-xl text-sm font-ui" style={{ background: 'rgba(58,107,53,0.08)', border: '1px solid rgba(58,107,53,0.25)', color: 'var(--color-text-secondary)' }}>
+                        <div className="p-3 rounded-xl text-sm font-ui" style={{ background: 'color-mix(in srgb, var(--color-primary) 8%, transparent)', border: '1px solid color-mix(in srgb, var(--color-primary) 25%, transparent)', color: 'var(--color-text-secondary)' }}>
                           📍 <strong>Location required</strong> — used to fetch weather data for this game.
                         </div>
                         {newVenueLat ? (

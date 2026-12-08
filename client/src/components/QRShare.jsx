@@ -47,7 +47,7 @@ export default function QRShare({ inline = false }) {
         onClick={() => setOpen((o) => !o)}
         className="fixed bottom-6 right-6 z-40 w-12 h-12 rounded-full shadow-card flex items-center justify-center text-white transition-transform hover:scale-110"
         style={{ background: 'var(--color-primary)' }}
-        title="Share Cornhole249"
+        title="Share Games249"
       >
         <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
@@ -67,7 +67,7 @@ export default function QRShare({ inline = false }) {
             style={{ background: 'var(--color-surface)' }}
           >
             <div className="font-display text-lg mb-2" style={{ color: 'var(--color-text-primary)' }}>
-              Share Cornhole249
+              Share Games249
             </div>
             <div className="flex justify-center mb-2">
               <div className="p-2 bg-white rounded-lg inline-block">

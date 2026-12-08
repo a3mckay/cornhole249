@@ -54,7 +54,16 @@ export function LeagueProvider({ slug: slugProp }) {
   const [leagueRules, setLeagueRules] = useState('hamilton');
   const [customRules, setCustomRules] = useState(null);
   const [theme, setTheme] = useState(null);
-  const [sport, setSport] = useState(DEFAULT_SPORT);
+  // Seed the sport from the signed-in user's league list (already loaded) so a
+  // member's first render is in the right sport — otherwise every league starts
+  // as cornhole until the fetch below lands, and screens that default from the
+  // sport (format toggles, labels) would initialise wrong. Non-members still
+  // get the default until the fetch resolves; screens re-check on change.
+  const knownSport = leagues?.find((l) => l.slug === slug)?.sport;
+  const [sport, setSport] = useState(knownSport || DEFAULT_SPORT);
+  useEffect(() => {
+    if (knownSport) setSport(knownSport);
+  }, [slug, knownSport]);
   const [raceToTarget, setRaceToTarget] = useState(null);
 
   // Track which CSS variable overrides we've applied so we can clean them up on unmount / slug change

@@ -14,6 +14,7 @@
 const fs = require('fs');
 const path = require('path');
 const { getDb, sql } = require('../db');
+const { getSport, formatLabel, DEFAULT_SPORT } = require('../lib/sports');
 
 let indexHtmlCache = null;
 
@@ -49,7 +50,7 @@ function metaTags({ title, description, imagePath, url }) {
     <title>${t}</title>
     <meta name="description" content="${d}" />
     <meta property="og:type" content="website" />
-    <meta property="og:site_name" content="Cornhole249" />
+    <meta property="og:site_name" content="Games249" />
     <meta property="og:title" content="${t}" />
     <meta property="og:description" content="${d}" />
     <meta property="og:image" content="${img}" />
@@ -77,10 +78,35 @@ function injectMeta(html, tagBlock) {
 // Each resolver inspects the URL, loads minimal data, returns { title,
 // description, imagePath } if matched, or null if it's a route we don't have
 // custom meta for.
+//
+// League-aware: /l/:slug/<page> previews use that league's name (and the
+// cornhole249 flagship serves the same pages at bare paths). Brand = Games249.
+
+const BRAND = 'Games249';
+
+async function loadLeague(db, slug) {
+  const row = await db.selectFrom('leagues').select(['id', 'name', 'slug', 'sport'])
+    .where('slug', '=', slug).executeTakeFirst();
+  return row || null;
+}
 
 async function resolveMeta(url, db) {
+  // Split an optional /l/:slug prefix off the page path.
+  let slug = 'cornhole249';
+  let page = url;
+  const lm = url.match(/^\/l\/([^/]+)(\/.*)?$/);
+  if (lm) {
+    slug = decodeURIComponent(lm[1]);
+    page = lm[2] || '/';
+  }
+  const league = await loadLeague(db, slug);
+  if (lm && !league) return null; // unknown league → leave generic meta
+  const leagueName = league?.name || 'Cornhole249';
+  const sportKey = league?.sport || DEFAULT_SPORT;
+  const leagueQs = `league=${encodeURIComponent(slug)}`;
+
   // /games/:id
-  let m = url.match(/^\/games\/(\d+)\/?$/);
+  let m = page.match(/^\/games\/(\d+)\/?$/);
   if (m) {
     const id = parseInt(m[1]);
     const { rows: gameRows } = await sql`
@@ -89,6 +115,10 @@ async function resolveMeta(url, db) {
     `.execute(db);
     const game = gameRows[0];
     if (!game) return null;
+    // The game's own league names the preview (ids are global).
+    const { rows: gl } = await sql`SELECT name, sport FROM leagues WHERE id = ${game.league_id}`.execute(db);
+    const gName = gl[0]?.name || leagueName;
+    const gSport = gl[0]?.sport || sportKey;
 
     const { rows: participants } = await sql`
       SELECT gp.team, gp.score, gp.is_winner, u.display_name
@@ -105,14 +135,14 @@ async function resolveMeta(url, db) {
     const wScore = winners[0].score;
     const lScore = losers[0].score;
     return {
-      title: `${wNames} beat ${lNames} ${wScore}-${lScore} — Cornhole249`,
-      description: `${game.game_type} game${game.venue_name ? ` at ${game.venue_name}` : ''} · Cornhole249`,
+      title: `${wNames} beat ${lNames} ${wScore}-${lScore} — ${gName}`,
+      description: `${getSport(gSport).displayName} · ${formatLabel(gSport, game.game_type)} game${game.venue_name ? ` at ${game.venue_name}` : ''} · ${gName}`,
       imagePath: `/og/game/${id}.png`,
     };
   }
 
   // /players/:id
-  m = url.match(/^\/players\/(\d+)\/?$/);
+  m = page.match(/^\/players\/(\d+)\/?$/);
   if (m) {
     const id = parseInt(m[1]);
     const user = await db
@@ -122,44 +152,45 @@ async function resolveMeta(url, db) {
       .executeTakeFirst();
     if (!user) return null;
     const { rows: statsRows } = await sql`
-      SELECT COUNT(*) as gp, SUM(is_winner) as wins
-      FROM game_participants WHERE user_id = ${id}
+      SELECT COUNT(*) as gp, SUM(gp.is_winner) as wins
+      FROM game_participants gp JOIN games g ON g.id = gp.game_id
+      WHERE gp.user_id = ${id} AND g.league_id = ${league?.id ?? 1}
     `.execute(db);
     const stats = statsRows[0] || {};
     const wins = parseInt(stats.wins) || 0;
     const losses = (parseInt(stats.gp) || 0) - wins;
     const name = user.nickname ? `${user.display_name} "${user.nickname}"` : user.display_name;
     return {
-      title: `${name} — Cornhole249`,
-      description: `${wins}–${losses} all-time · Cornhole249 player profile`,
-      imagePath: `/og/player/${id}.png`,
+      title: `${name} — ${leagueName}`,
+      description: `${wins}–${losses} in ${leagueName} · ${BRAND} player profile`,
+      imagePath: `/og/player/${id}.png?${leagueQs}`,
     };
   }
 
   // /standings
-  m = url.match(/^\/standings\/?$/);
+  m = page.match(/^\/standings\/?$/);
   if (m) {
     return {
-      title: 'Standings — Cornhole249',
-      description: 'Live 1v1 and 2v2 standings, win streaks, and head-to-head records',
-      imagePath: `/og/standings.png`,
+      title: `Standings — ${leagueName}`,
+      description: `Live ${getSport(sportKey).displayName.toLowerCase()} standings, win streaks, and head-to-head records`,
+      imagePath: `/og/standings.png?${leagueQs}`,
     };
   }
 
   // /tournaments — list page or with hash for specific tournament
   // (the tournaments page uses query params, not path params, so just match
   // the bare /tournaments path)
-  m = url.match(/^\/tournaments\/?$/);
+  m = page.match(/^\/tournaments\/?$/);
   if (m) {
     return {
-      title: 'Tournaments — Cornhole249',
-      description: 'Bracket-based tournaments at Cornhole249',
+      title: `Tournaments — ${leagueName}`,
+      description: `Bracket-based tournaments in ${leagueName}`,
       imagePath: `/og/fallback.png`,
     };
   }
 
   // /teams/:p1/:p2 — 2v2 pair profile
-  m = url.match(/^\/teams\/(\d+)\/(\d+)\/?$/);
+  m = page.match(/^\/teams\/(\d+)\/(\d+)\/?$/);
   if (m) {
     const p1 = parseInt(m[1]);
     const p2 = parseInt(m[2]);
@@ -169,19 +200,19 @@ async function resolveMeta(url, db) {
     ]);
     if (!u1 || !u2) return null;
     return {
-      title: `${u1.display_name} & ${u2.display_name} — Cornhole249`,
-      description: `2v2 team profile · Cornhole249`,
+      title: `${u1.display_name} & ${u2.display_name} — ${leagueName}`,
+      description: `${formatLabel(sportKey, '2v2')} team profile · ${leagueName}`,
       imagePath: `/og/fallback.png`,
     };
   }
 
-  // /join/:code — invite landing page
-  m = url.match(/^\/join\/([A-Z0-9]+)\/?$/i);
+  // /join/:code — invite landing page (global path; the code names the league)
+  m = !lm && page.match(/^\/join\/([A-Z0-9]+)\/?$/i);
   if (m) {
     const code = m[1].toUpperCase();
     const joinCode = await db
       .selectFrom('join_codes')
-      .select(['created_by'])
+      .select(['created_by', 'league_id'])
       .where('code', '=', code)
       .executeTakeFirst();
     let inviterName = 'Someone';
@@ -193,10 +224,16 @@ async function resolveMeta(url, db) {
         .executeTakeFirst();
       if (inviter) inviterName = inviter.display_name;
     }
+    let target = { name: 'Cornhole249', slug: 'cornhole249' };
+    if (joinCode?.league_id) {
+      const jl = await db.selectFrom('leagues').select(['name', 'slug'])
+        .where('id', '=', joinCode.league_id).executeTakeFirst();
+      if (jl) target = jl;
+    }
     return {
-      title: `${inviterName} invited you to Cornhole249`,
+      title: `${inviterName} invited you to ${target.name}`,
       description: 'Join the crew. Log games, track standings, talk trash.',
-      imagePath: `/og/standings.png`,
+      imagePath: `/og/standings.png?league=${encodeURIComponent(target.slug)}`,
     };
   }
 
@@ -245,4 +282,5 @@ function ogMetaMiddleware(clientDist) {
   };
 }
 
-module.exports = { ogMetaMiddleware };
+// resolveMeta is exported for tests.
+module.exports = { ogMetaMiddleware, resolveMeta };

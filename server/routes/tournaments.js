@@ -5,7 +5,8 @@ const { requireAuth } = require('../middleware/auth');
 const { requirePro } = require('../middleware/planAccess');
 const { recalculateAllElosBySport } = require('../lib/elo');
 const { persistSportRatings } = require('../lib/sportRatings');
-const { DEFAULT_SPORT } = require('../lib/sports');
+const { DEFAULT_SPORT, hasFormat } = require('../lib/sports');
+const { getSportRating } = require('../lib/sportRatings');
 const { evaluateAchievements } = require('../lib/achievements');
 
 // GET /api/tournaments
@@ -95,7 +96,9 @@ router.post('/', requireAuth, requirePro, async (req, res) => {
     if (!['single_elim', 'double_elim'].includes(format)) {
       return res.status(400).json({ error: 'Invalid format' });
     }
-    if (!['1v1', '2v2'].includes(game_type)) {
+    // Limited to the formats this league's sport plays (partners-only → 2v2).
+    const leagueSport = req.league?.sport || DEFAULT_SPORT;
+    if (!['1v1', '2v2'].includes(game_type) || !hasFormat(leagueSport, game_type)) {
       return res.status(400).json({ error: 'Invalid game_type' });
     }
 
@@ -103,12 +106,20 @@ router.post('/', requireAuth, requirePro, async (req, res) => {
 
     if (seeding === 'balanced' && seededTeams.length > 0) {
       const allPlayerIds = seededTeams.flat();
-      const players = (await db
+      const players = await db
         .selectFrom('users')
         .select(['id', 'elo_rating'])
         .where('id', 'in', allPlayerIds)
-        .execute()
-      ).sort((a, b) => b.elo_rating - a.elo_rating);
+        .execute();
+      // Seed on this sport's rating — users.elo_rating is the cornhole mirror,
+      // so other sports read user_sport_ratings (falling back to the mirror).
+      if (leagueSport !== DEFAULT_SPORT) {
+        for (const p of players) {
+          const r = await getSportRating(db, p.id, leagueSport);
+          if (r != null) p.elo_rating = r;
+        }
+      }
+      players.sort((a, b) => b.elo_rating - a.elo_rating);
 
       if (game_type === '2v2') {
         const pairs = [];

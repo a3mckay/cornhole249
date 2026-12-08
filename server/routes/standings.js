@@ -61,13 +61,14 @@ async function computePairLast5(ids, db, season, leagueId) {
   return rows.map((r) => (r.is_winner ? 'W' : 'L'));
 }
 
-async function computeStreak(userId, db, season, leagueId) {
+async function computeStreak(userId, db, season, leagueId, gameType = null) {
   const { rows } = await sql`
     SELECT gp.is_winner
     FROM game_participants gp
     JOIN games g ON gp.game_id = g.id
     WHERE gp.user_id = ${userId} AND g.league_id = ${leagueId}
     ${season ? sql`AND g.season = ${season}` : sql``}
+    ${gameType ? sql`AND g.game_type = ${gameType}` : sql``}
     ORDER BY g.played_at DESC LIMIT 20
   `.execute(db);
 
@@ -81,13 +82,14 @@ async function computeStreak(userId, db, season, leagueId) {
   return (first ? 'W' : 'L') + count;
 }
 
-async function computeLast5(userId, db, season, leagueId) {
+async function computeLast5(userId, db, season, leagueId, gameType = null) {
   const { rows } = await sql`
     SELECT gp.is_winner
     FROM game_participants gp
     JOIN games g ON gp.game_id = g.id
     WHERE gp.user_id = ${userId} AND g.league_id = ${leagueId}
     ${season ? sql`AND g.season = ${season}` : sql``}
+    ${gameType ? sql`AND g.game_type = ${gameType}` : sql``}
     ORDER BY g.played_at DESC LIMIT 5
   `.execute(db);
 
@@ -160,6 +162,84 @@ router.get('/1v1', async (req, res) => {
           : ((parseInt(r.total_scored) || 0) - (parseInt(r.total_against) || 0)),
         streak: await computeStreak(r.user_id, db, seasonInt, leagueId),
         last5: await computeLast5(r.user_id, db, seasonInt, leagueId),
+      }))
+    );
+
+    setCache(cacheKey, result);
+    res.json(result);
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// ── GET /api/standings/players ───────────────────────────────────────────────
+// Each player's individual record across EVERY game they played in this league
+// — any format, any partner (optional ?type=1v1|2v2|cutthroat narrows it).
+// This is the individual view for partners-only sports (no 1v1 games exist) and
+// the source for the Players page. Row shape matches /1v1 so StandingsTable and
+// PlayerCard render it unchanged.
+//
+// Team games store the TEAM score on every teammate's row, so the opponent
+// score is taken per team with MAX (SUM would double it in 2v2), and pool's
+// loser balls likewise use MAX per game.
+router.get('/players', async (req, res) => {
+  try {
+    const db = getDb();
+    const { season, type } = req.query;
+    const seasonInt = season ? parseInt(season) : null;
+    const typeFilter = ['1v1', '2v2', 'cutthroat'].includes(type) ? type : null;
+    const leagueId = req.leagueId;
+    const leagueSport = req.league?.sport || DEFAULT_SPORT;
+    const isPool = leagueSport === 'pool';
+
+    const cacheKey = `${leagueId}:players:${seasonInt ?? ''}:${typeFilter ?? ''}`;
+    const cached = getCache(cacheKey);
+    if (cached) return res.json(cached);
+
+    const { rows } = await sql`
+      SELECT
+        gp.user_id,
+        u.display_name, u.nickname, u.avatar_url, ${eloExpr(leagueSport)} AS elo_rating,
+        COUNT(*) as gp,
+        SUM(gp.is_winner) as wins,
+        COUNT(*) - SUM(gp.is_winner) as losses,
+        SUM(gp.score) as total_scored,
+        SUM(COALESCE(opp.opp_score, 0)) as total_against,
+        SUM(CASE WHEN gp.is_winner = 1 THEN COALESCE(bm.margin, 0) ELSE -COALESCE(bm.margin, 0) END) as ball_diff
+      FROM game_participants gp
+      JOIN games g ON gp.game_id = g.id AND g.league_id = ${leagueId}
+        ${seasonInt ? sql`AND g.season = ${seasonInt}` : sql``}
+        ${typeFilter ? sql`AND g.game_type = ${typeFilter}` : sql``}
+      JOIN users u ON gp.user_id = u.id
+      ${eloJoin(leagueSport)}
+      LEFT JOIN (
+        SELECT game_id, team, MAX(score) as opp_score FROM game_participants GROUP BY game_id, team
+      ) opp ON opp.game_id = gp.game_id AND opp.team != gp.team
+      LEFT JOIN (
+        SELECT game_id, MAX(balls_remaining) as margin FROM game_participants GROUP BY game_id
+      ) bm ON bm.game_id = gp.game_id
+      GROUP BY gp.user_id, u.display_name, u.nickname, u.avatar_url, u.elo_rating${eloGroup(leagueSport)}
+      ORDER BY SUM(gp.is_winner) * 2 DESC, SUM(gp.is_winner) * 1.0 / COUNT(*) DESC
+    `.execute(db);
+
+    const result = await Promise.all(
+      rows.map(async (r, i) => ({
+        rank: i + 1,
+        user_id: r.user_id,
+        display_name: r.display_name,
+        nickname: r.nickname,
+        avatar_url: r.avatar_url,
+        elo_rating: r.elo_rating,
+        gp: parseInt(r.gp),
+        wins: parseInt(r.wins),
+        losses: parseInt(r.losses),
+        pts: parseInt(r.wins) * 2,
+        win_pct: parseInt(r.gp) > 0 ? Math.round((parseInt(r.wins) / parseInt(r.gp)) * 1000) / 10 : 0,
+        plus_minus: isPool
+          ? (parseInt(r.ball_diff) || 0)
+          : ((parseInt(r.total_scored) || 0) - (parseInt(r.total_against) || 0)),
+        streak: await computeStreak(r.user_id, db, seasonInt, leagueId, typeFilter),
+        last5: await computeLast5(r.user_id, db, seasonInt, leagueId, typeFilter),
       }))
     );
 
@@ -469,5 +549,9 @@ router.get('/history/:user_id', async (req, res) => {
     res.status(500).json({ error: e.message });
   }
 });
+
+// Test hook: standings are cached for 30s; tests that re-read after writing
+// clear it so they see fresh numbers.
+router.clearCache = () => _cache.clear();
 
 module.exports = router;

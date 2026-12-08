@@ -2,6 +2,10 @@ import React, { useState } from 'react';
 import { useLeague } from '../contexts/LeagueContext';
 import PoolRules from '../components/PoolRules';
 
+// Sport → its own rules page. Cornhole (the default) renders the Hamilton/ACA
+// page below; every other live sport must have an entry here.
+const SPORT_RULES_PAGES = { pool: PoolRules };
+
 const RULESETS = {
   hamilton: {
     label: '🏠 Hamilton Rules',
@@ -45,8 +49,9 @@ export default function Rules() {
   const [ruleset, setRuleset] = useState('hamilton');
   const r = RULESETS[ruleset];
 
-  // Pool leagues get their own variant-aware rules page.
-  if (sport === 'pool') return <PoolRules />;
+  // Non-cornhole sports get their own rules page (one line per sport here).
+  const SportRules = SPORT_RULES_PAGES[sport];
+  if (SportRules) return <SportRules />;
 
   return (
     <div className="max-w-2xl mx-auto">

@@ -17,6 +17,13 @@ export const SPORTS = {
     accent: { primary: '#3A6B35', secondary: '#D48B2D' },
     scoreModel: 'points', // numeric points — always show the scoreboard number
     outdoor: true, // weather is relevant — show weather card/badge
+    // Team formats — drive every 1v1/2v2 toggle. A sport without '1v1' is
+    // partners-only: its individual view comes from the 'players' standings.
+    formats: ['1v1', '2v2'],
+    formatLabels: { '1v1': '1v1', '2v2': '2v2', players: 'Players' },
+    // Capabilities — gate features on these, never on `sport !== 'pool'`.
+    scoringRules: true,   // Hamilton / ACA / Custom point rules
+    raceToTarget: false,  // "Race to Rack #" league setting
     // Document-head / chrome theming (browser tab + navbar).
     chrome: {
       navbar: '#4A3728',     // wood-brown rail (shared default)
@@ -34,6 +41,10 @@ export const SPORTS = {
     accent: { primary: '#1f5c3d', secondary: '#caa45a' },
     scoreModel: 'racks', // numeric only in race-to-N leagues; else win/loss
     outdoor: false, // indoor — hide weather card/badge
+    formats: ['1v1', '2v2'],
+    formatLabels: { '1v1': 'Singles', '2v2': 'Doubles', players: 'Players' },
+    scoringRules: false,
+    raceToTarget: true,
     chrome: {
       navbar: '#14342a',     // dark felt-green rail
       themeColor: '#14342a',
@@ -85,6 +96,37 @@ export function earlyLossNote(condition, loserName, balls) {
 
 export function getSport(key) {
   return SPORTS[key] || SPORTS[DEFAULT_SPORT];
+}
+
+/** Team formats a sport plays, e.g. ['1v1','2v2'] or ['2v2'] (partners-only). */
+export function sportFormats(key) {
+  return getSport(key).formats || ['1v1', '2v2'];
+}
+
+/** Does the sport play this format ('1v1' | '2v2')? */
+export function hasFormat(key, format) {
+  return sportFormats(key).includes(format);
+}
+
+/** Display label for a format/view key in this sport ('1v1', '2v2', 'players'). */
+export function formatLabel(key, format) {
+  const labels = getSport(key).formatLabels || {};
+  return labels[format] || format;
+}
+
+/**
+ * The standings views a sport offers, in display order. Sports with singles
+ * keep the familiar 1v1 / 2v2 pair. Partners-only sports (no 1v1) get an
+ * individual 'players' view (each person's record with any partner) plus the
+ * existing pair view.
+ */
+export function standingsViews(key) {
+  return hasFormat(key, '1v1') ? ['1v1', '2v2'] : ['players', '2v2'];
+}
+
+/** Default game_type for a new game/series/tournament in this sport. */
+export function defaultFormat(key) {
+  return sportFormats(key)[0];
 }
 
 /**

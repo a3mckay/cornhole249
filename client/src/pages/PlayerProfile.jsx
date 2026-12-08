@@ -9,7 +9,8 @@ import {
 import AchievementBadge from '../components/AchievementBadge';
 import GameCard from '../components/GameCard';
 import ShareButton from '../components/ShareButton';
-import { useLeaguePath } from '../contexts/LeagueContext';
+import { useLeaguePath, useLeague } from '../contexts/LeagueContext';
+import { sportFormats, formatLabel } from '../sports';
 
 const CONDITION_COLORS = { 'Clear': '#F59E0B', 'Partly Cloudy': '#6B7280', 'Rain': '#3B82F6', 'Overcast': '#9CA3AF', 'Drizzle': '#60A5FA', 'Heavy Rain': '#1D4ED8', 'Thunderstorm': '#7C3AED' };
 
@@ -17,6 +18,9 @@ export default function PlayerProfile() {
   const { id } = useParams();
   const navigate = useNavigate();
   const lp = useLeaguePath();
+  const { sport, slug, leagueName } = useLeague();
+  // Partners-only sports have a single format, so the All/1v1/2v2 filter hides.
+  const formats = sportFormats(sport);
   const { user: currentUser } = useAuth();
   const [player, setPlayer] = useState(null);
   const [achievements, setAchievements] = useState([]);
@@ -223,12 +227,12 @@ export default function PlayerProfile() {
                 {player.handedness === 'left' ? '🤚 Left-handed' : '✋ Right-handed'}
               </div>
             )}
-            {/* Game-type filter for the stats above */}
+            {/* Game-type filter for the stats above (only when the sport has >1 format) */}
+            {formats.length > 1 && (
             <div className="mt-3 inline-flex rounded-full overflow-hidden border" style={{ borderColor: 'var(--color-border)' }}>
               {[
                 { key: 'all', label: 'All' },
-                { key: '1v1', label: '1v1' },
-                { key: '2v2', label: '2v2' },
+                ...formats.map((f) => ({ key: f, label: formatLabel(sport, f) })),
               ].map(({ key, label }) => (
                 <button
                   key={key}
@@ -243,14 +247,15 @@ export default function PlayerProfile() {
                 </button>
               ))}
             </div>
+            )}
           </div>
 
           {/* Action buttons */}
           <div className="flex gap-2 flex-shrink-0 items-center">
             <ShareButton
-              imageUrl={`/og/player/${player.id}.png`}
-              shareUrl={typeof window !== 'undefined' ? `${window.location.origin}/players/${player.id}` : ''}
-              title={`${player.display_name} — Cornhole249`}
+              imageUrl={`/og/player/${player.id}.png?league=${encodeURIComponent(slug)}`}
+              shareUrl={typeof window !== 'undefined' ? `${window.location.origin}${lp(`players/${player.id}`)}` : ''}
+              title={`${player.display_name} — ${leagueName || 'Games249'}`}
               text={`${career.wins}–${career.losses} all-time`}
               entityType="player"
             />

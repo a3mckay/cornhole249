@@ -6,7 +6,7 @@ import WeatherBadge from '../components/WeatherBadge';
 import CommentSection from '../components/CommentSection';
 import OddsBar from '../components/OddsBar';
 import ShareButton from '../components/ShareButton';
-import { variantLabel, getSport, earlyLossNote, EIGHT_BALL_END_CONDITIONS } from '../sports';
+import { variantLabel, getSport, earlyLossNote, EIGHT_BALL_END_CONDITIONS, sportFormats } from '../sports';
 import { useLeaguePath, useLeague } from '../contexts/LeagueContext';
 
 export default function GameDetail() {
@@ -14,7 +14,7 @@ export default function GameDetail() {
   const { user } = useAuth();
   const navigate = useNavigate();
   const lp = useLeaguePath();
-  const { sport, raceToTarget } = useLeague();
+  const { sport, raceToTarget, leagueName } = useLeague();
   const isOutdoor = getSport(sport).outdoor !== false;
   const [game, setGame] = useState(null);
   const [odds, setOdds] = useState(null);
@@ -82,8 +82,8 @@ export default function GameDetail() {
       setEditError('Scores must be non-negative integers');
       return;
     }
-    if (t1s > 10 || t2s > 10) {
-      setEditError('Maximum score is 10');
+    if (t1s > 99 || t2s > 99) {
+      setEditError('Score seems too high');
       return;
     }
     if (t1s === t2s) {
@@ -189,7 +189,7 @@ export default function GameDetail() {
           <div className="flex items-center gap-2 mt-1">
             {/* For cutthroat the type IS the variant, so the 🔪 variant badge
                 below already says it — don't render a redundant "cutthroat" chip. */}
-            {game.game_type !== 'cutthroat' && (
+            {game.game_type !== 'cutthroat' && sportFormats(sport).length > 1 && (
               <span className="px-2 py-0.5 rounded-full text-xs font-ui font-bold"
                 style={{ background: game.game_type === '1v1' ? '#DBEAFE' : '#F3E8FF', color: game.game_type === '1v1' ? '#1E40AF' : '#7E22CE' }}>
                 {game.game_type}
@@ -197,7 +197,7 @@ export default function GameDetail() {
             )}
             {variantLabel(game.game_variant) && (
               <span className="px-2 py-0.5 rounded-full text-xs font-ui font-bold"
-                style={{ background: 'rgba(31,92,61,0.12)', color: 'var(--color-primary)' }}>
+                style={{ background: 'color-mix(in srgb, var(--color-primary) 12%, transparent)', color: 'var(--color-primary)' }}>
                 {variantLabel(game.game_variant)}
               </span>
             )}
@@ -210,7 +210,7 @@ export default function GameDetail() {
           <ShareButton
             imageUrl={`/og/game/${game.id}.png`}
             shareUrl={typeof window !== 'undefined' ? `${window.location.origin}${lp(`games/${game.id}`)}` : ''}
-            title={`Game #${game.league_game_number ?? game.id} — Cornhole249`}
+            title={`Game #${game.league_game_number ?? game.id} — ${leagueName || 'Games249'}`}
             text={`${teamLabel(team1)} ${t1Score}–${t2Score} ${teamLabel(team2)}`}
             entityType="game"
           />
@@ -390,7 +390,7 @@ export default function GameDetail() {
                   {teamLabel(team1)} Score
                 </label>
                 <input
-                  type="number" min="0" max="10"
+                  type="number" min="0" max="99"
                   value={editFields.t1_score}
                   onChange={(e) => setEditFields((f) => ({ ...f, t1_score: e.target.value }))}
                   className="w-full px-3 py-2 rounded-xl border font-ui text-center text-xl font-bold"
@@ -402,7 +402,7 @@ export default function GameDetail() {
                   {teamLabel(team2)} Score
                 </label>
                 <input
-                  type="number" min="0" max="10"
+                  type="number" min="0" max="99"
                   value={editFields.t2_score}
                   onChange={(e) => setEditFields((f) => ({ ...f, t2_score: e.target.value }))}
                   className="w-full px-3 py-2 rounded-xl border font-ui text-center text-xl font-bold"
@@ -428,7 +428,7 @@ export default function GameDetail() {
                       }))}
                       className="p-2 rounded-lg border-2 text-xs font-ui transition-all"
                       style={{
-                        background: editFields.eight_ball_end_condition === c.key ? 'rgba(31,92,61,0.12)' : 'var(--color-surface)',
+                        background: editFields.eight_ball_end_condition === c.key ? 'color-mix(in srgb, var(--color-primary) 12%, transparent)' : 'var(--color-surface)',
                         borderColor: editFields.eight_ball_end_condition === c.key ? 'var(--color-primary)' : 'var(--color-border)',
                         color: 'var(--color-text-primary)',
                       }}

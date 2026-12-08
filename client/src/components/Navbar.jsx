@@ -178,7 +178,7 @@ export default function Navbar() {
           <button
             onClick={() => { setShareOpen((o) => !o); setCopied(false); }}
             className="flex items-center gap-1.5 px-3 py-1 rounded-full text-sm font-ui font-semibold transition-colors"
-            style={{ background: 'rgba(58,107,53,0.55)', color: 'white', border: '1px solid rgba(58,107,53,0.9)' }}
+            style={{ background: 'color-mix(in srgb, var(--color-primary) 55%, transparent)', color: 'white', border: '1px solid color-mix(in srgb, var(--color-primary) 90%, transparent)' }}
           >
             <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M8.684 13.342C8.886 12.938 9 12.482 9 12c0-.482-.114-.938-.316-1.342m0 2.684a3 3 0 110-2.684m0 2.684l6.632 3.316m-6.632-6l6.632-3.316m0 0a3 3 0 105.367-2.684 3 3 0 00-5.367 2.684zm0 9.316a3 3 0 105.368 2.684 3 3 0 00-5.368-2.684z" />
@@ -191,7 +191,7 @@ export default function Navbar() {
               <div className="fixed inset-0 z-40" onClick={() => setShareOpen(false)} />
               <div className="absolute left-0 top-10 z-50 rounded-2xl shadow-xl p-4 w-52 text-center"
                 style={{ background: 'var(--color-surface)', border: '1px solid var(--color-border)' }}>
-                <div className="font-display text-base mb-2" style={{ color: 'var(--color-text-primary)' }}>Share Cornhole249</div>
+                <div className="font-display text-base mb-2" style={{ color: 'var(--color-text-primary)' }}>Share Games249</div>
                 <div className="flex justify-center mb-3">
                   <div className="p-2 bg-white rounded-xl inline-block">
                     <QRCodeSVG value={siteUrl} size={110} bgColor="#FFFFFF" fgColor="#2C2416" />

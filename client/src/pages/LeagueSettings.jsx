@@ -6,6 +6,7 @@ import { useLeague, leaguePath } from '../contexts/LeagueContext';
 import UpgradeModal from '../components/UpgradeModal';
 import InviteKit from '../components/InviteKit';
 import { useInstallPrompt } from '../hooks/useInstallPrompt';
+import { getSport } from '../sports';
 
 const ROLE_BADGE = {
   owner: { label: 'Owner', bg: '#FEF3C7', color: '#92400E' },
@@ -20,7 +21,10 @@ const RACE_TO_SUGGESTED = 7;
 
 export default function LeagueSettings() {
   const { slug, sport } = useLeague();
-  const isPool = sport === 'pool';
+  // Sport capabilities (registry) — never gate on `sport !== 'pool'`, or every
+  // new sport inherits the wrong settings (cornhole rules leaked into pool once).
+  const hasScoringRules = !!getSport(sport).scoringRules;
+  const hasRaceToTarget = !!getSport(sport).raceToTarget;
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { user, leagues, refreshUser, loading: authLoading } = useAuth();
@@ -568,7 +572,7 @@ export default function LeagueSettings() {
         score_submit_allowed_ids: scoreSubmitAllowedIds,
         tournament_create_allowed_ids: tournamentCreateAllowedIds,
         score_verify_mode: scoreVerifyMode,
-        ...(isPool ? { race_to_target: raceToTarget } : {}),
+        ...(hasRaceToTarget ? { race_to_target: raceToTarget } : {}),
       });
       setControlsSuccess(true);
       setTimeout(() => setControlsSuccess(false), 2500);
@@ -734,7 +738,7 @@ export default function LeagueSettings() {
             <div className="flex items-center gap-2">
               <span
                 className="text-xs font-ui font-bold px-2.5 py-1 rounded-full uppercase tracking-wider"
-                style={{ background: 'rgba(58,107,53,0.12)', border: '1px solid rgba(58,107,53,0.3)', color: 'var(--color-primary)' }}
+                style={{ background: 'color-mix(in srgb, var(--color-primary) 12%, transparent)', border: '1px solid color-mix(in srgb, var(--color-primary) 30%, transparent)', color: 'var(--color-primary)' }}
               >
                 Venue Plan
               </span>
@@ -757,7 +761,7 @@ export default function LeagueSettings() {
             <div className="flex items-center gap-3">
               <span
                 className="text-xs font-ui font-bold px-2.5 py-1 rounded-full uppercase tracking-wider"
-                style={{ background: 'rgba(58,107,53,0.12)', border: '1px solid rgba(58,107,53,0.3)', color: 'var(--color-primary)' }}
+                style={{ background: 'color-mix(in srgb, var(--color-primary) 12%, transparent)', border: '1px solid color-mix(in srgb, var(--color-primary) 30%, transparent)', color: 'var(--color-primary)' }}
               >
                 Weekend Pass
               </span>
@@ -832,7 +836,7 @@ export default function LeagueSettings() {
             <div className="flex items-center gap-2">
               <span
                 className="text-xs font-ui font-bold px-2.5 py-1 rounded-full uppercase tracking-wider"
-                style={{ background: 'rgba(58,107,53,0.12)', border: '1px solid rgba(58,107,53,0.3)', color: 'var(--color-primary)' }}
+                style={{ background: 'color-mix(in srgb, var(--color-primary) 12%, transparent)', border: '1px solid color-mix(in srgb, var(--color-primary) 30%, transparent)', color: 'var(--color-primary)' }}
               >
                 Pro
               </span>
@@ -889,7 +893,7 @@ export default function LeagueSettings() {
                   className="flex items-center gap-3 p-3 rounded-xl border transition-colors"
                   style={{
                     borderColor: checked ? 'var(--color-primary)' : 'var(--color-border)',
-                    background: checked ? 'rgba(58,107,53,0.06)' : 'var(--color-bg)',
+                    background: checked ? 'color-mix(in srgb, var(--color-primary) 6%, transparent)' : 'var(--color-bg)',
                     opacity: isDisabled ? 0.4 : 1,
                     cursor: isDisabled ? 'not-allowed' : 'pointer',
                   }}
@@ -999,7 +1003,7 @@ export default function LeagueSettings() {
                   className="flex-1 flex flex-col items-start gap-0.5 px-3 py-2.5 rounded-xl border text-left transition-all"
                   style={{
                     borderColor: isPublic === value ? 'var(--color-primary)' : 'var(--color-border)',
-                    background: isPublic === value ? 'rgba(58,107,53,0.07)' : 'var(--color-bg)',
+                    background: isPublic === value ? 'color-mix(in srgb, var(--color-primary) 7%, transparent)' : 'var(--color-bg)',
                   }}
                 >
                   <span className="font-ui font-semibold text-sm" style={{ color: 'var(--color-text-primary)' }}>{label}</span>
@@ -1010,8 +1014,8 @@ export default function LeagueSettings() {
           </div>
 
           {/* Scoring Rules are cornhole-specific (Hamilton/ACA/Custom point
-              rules) — hidden for pool and other sports. */}
-          {!isPool && (
+              rules) — shown only for sports with the scoringRules capability. */}
+          {hasScoringRules && (
           <div>
             <label className="block text-sm font-ui font-semibold mb-2" style={{ color: 'var(--color-text-primary)' }}>
               Scoring Rules
@@ -1032,7 +1036,7 @@ export default function LeagueSettings() {
                   className="flex-1 min-w-[90px] flex flex-col items-start gap-0.5 px-3 py-2.5 rounded-xl border text-left transition-all"
                   style={{
                     borderColor: rules === value ? 'var(--color-primary)' : 'var(--color-border)',
-                    background: rules === value ? 'rgba(58,107,53,0.07)' : 'var(--color-bg)',
+                    background: rules === value ? 'color-mix(in srgb, var(--color-primary) 7%, transparent)' : 'var(--color-bg)',
                     opacity: pro && plan === 'free' && !venueActive ? 0.6 : 1,
                   }}
                 >
@@ -1202,7 +1206,7 @@ export default function LeagueSettings() {
             <button
               onClick={() => setShowUpgrade(true)}
               className="text-xs font-ui font-semibold px-2.5 py-1 rounded-full"
-              style={{ background: 'rgba(58,107,53,0.1)', color: 'var(--color-primary)', border: '1px solid rgba(58,107,53,0.25)' }}
+              style={{ background: 'color-mix(in srgb, var(--color-primary) 10%, transparent)', color: 'var(--color-primary)', border: '1px solid color-mix(in srgb, var(--color-primary) 25%, transparent)' }}
             >
               ⭐ Pro
             </button>
@@ -1601,8 +1605,8 @@ export default function LeagueSettings() {
               )}
             </div>
 
-            {/* Race to Rack # — pool only. Off by default; admins opt in and tune the target. */}
-            {isPool && (
+            {/* Race to Rack # — sports with the raceToTarget capability (pool). Off by default; admins opt in and tune the target. */}
+            {hasRaceToTarget && (
               <div>
                 <div className="flex items-center justify-between">
                   <div>

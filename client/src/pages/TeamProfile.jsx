@@ -153,7 +153,7 @@ export default function TeamProfile() {
             {h2h.map((matchup, i) => {
               const pct = matchup.gp > 0 ? Math.round((matchup.wins / matchup.gp) * 100) : 0;
               const oppIds = matchup.opponents.map((o) => o.user_id).sort((a, b) => a - b);
-              const oppPath = `/teams/${oppIds[0]}/${oppIds[1]}`;
+              const oppPath = lp(`teams/${oppIds[0]}/${oppIds[1]}`);
               return (
                 <div key={i} className="flex items-center gap-3 py-2 border-b last:border-0" style={{ borderColor: 'var(--color-border)' }}>
                   <Link to={oppPath} className="flex items-center gap-2 flex-1 hover:opacity-80">

@@ -216,6 +216,9 @@ export const standingsApi = {
   oneVone: (params) => api.get(`${leagueBase()}/standings/1v1`, { params }).then((r) => r.data),
   twoVtwo: (params) => api.get(`${leagueBase()}/standings/2v2`, { params }).then((r) => r.data),
   cutthroat: (params) => api.get(`${leagueBase()}/standings/cutthroat`, { params }).then((r) => r.data),
+  // Individual records across every game in the league (any format, any
+  // partner). Powers partners-only sports' "Players" view and the Players page.
+  players: (params) => api.get(`${leagueBase()}/standings/players`, { params }).then((r) => r.data),
   history: (userId, params) => api.get(`${leagueBase()}/standings/history/${userId}`, { params }).then((r) => r.data),
   team: (p1, p2, params) => api.get(`${leagueBase()}/standings/team/${p1}/${p2}`, { params }).then((r) => r.data),
 };

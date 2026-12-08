@@ -4,7 +4,8 @@ import { gamesApi, venuesApi, usersApi, matchesApi } from '../api';
 import GameCard from '../components/GameCard';
 import DateStrip from '../components/DateStrip';
 import { useAuth } from '../hooks/useAuth';
-import { useLeaguePath } from '../contexts/LeagueContext';
+import { useLeaguePath, useLeague } from '../contexts/LeagueContext';
+import { sportFormats, formatLabel } from '../sports';
 
 const CURRENT_YEAR = new Date().getFullYear();
 const SEASONS = Array.from({ length: CURRENT_YEAR - 2023 }, (_, i) => CURRENT_YEAR - i);
@@ -98,6 +99,9 @@ function PendingGamesBanner({ user }) {
 export default function Games() {
   const { user } = useAuth();
   const lp = useLeaguePath();
+  const { sport } = useLeague();
+  // Format filter only makes sense when the sport plays more than one format.
+  const formats = sportFormats(sport);
   const [games, setGames] = useState([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
@@ -185,13 +189,14 @@ export default function Games() {
 
       {/* Filters */}
       <div className="flex gap-3 flex-wrap mb-5">
+        {formats.length > 1 && (
         <select value={filters.type} onChange={(e) => handleFilter('type', e.target.value)}
           className="px-3 py-1.5 rounded-full border text-sm font-ui"
           style={{ background: 'var(--color-surface)', borderColor: 'var(--color-border)', color: 'var(--color-text-primary)' }}>
           <option value="">All Types</option>
-          <option value="1v1">1v1</option>
-          <option value="2v2">2v2</option>
+          {formats.map((f) => <option key={f} value={f}>{formatLabel(sport, f)}</option>)}
         </select>
+        )}
         <select value={filters.season} onChange={(e) => handleFilter('season', e.target.value)}
           className="px-3 py-1.5 rounded-full border text-sm font-ui"
           style={{ background: 'var(--color-surface)', borderColor: 'var(--color-border)', color: 'var(--color-text-primary)' }}>
@@ -222,7 +227,7 @@ export default function Games() {
         {selectedDate && (
           <div
             className="px-3 py-1.5 rounded-full border text-sm font-ui font-semibold"
-            style={{ borderColor: 'var(--color-primary)', color: 'var(--color-primary)', background: 'rgba(58,107,53,0.07)' }}
+            style={{ borderColor: 'var(--color-primary)', color: 'var(--color-primary)', background: 'color-mix(in srgb, var(--color-primary) 7%, transparent)' }}
           >
             📅 {new Date(selectedDate + 'T12:00:00').toLocaleDateString('en-CA', { weekday: 'short', month: 'short', day: 'numeric' })}
           </div>

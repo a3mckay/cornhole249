@@ -203,7 +203,7 @@ export default function Home() {
                         className="w-full text-left px-4 py-3 font-ui font-semibold text-sm flex items-center justify-between gap-4 hover:opacity-80 transition-opacity"
                         style={{
                           color: 'var(--color-text-primary)',
-                          background: l.slug === slug ? 'rgba(58,107,53,0.08)' : 'transparent',
+                          background: l.slug === slug ? 'color-mix(in srgb, var(--color-primary) 8%, transparent)' : 'transparent',
                           borderBottom: '1px solid var(--color-border)',
                         }}
                       >
