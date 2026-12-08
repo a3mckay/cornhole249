@@ -403,6 +403,27 @@ export default function PlayerProfile() {
           </div>
         )}
 
+        {/* Euchre: skunks, loners and euchres for this league */}
+        {player.euchre && (
+          <div className="mt-5 pt-4 border-t" style={{ borderColor: 'var(--color-border)' }}>
+            <h3 className="font-display text-lg mb-3" style={{ color: 'var(--color-text-primary)' }}>♠️ Euchre</h3>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-sm font-ui">
+              {[
+                { icon: '🦨', label: 'Skunks given', value: player.euchre.skunks },
+                { icon: '😵', label: 'Times skunked', value: player.euchre.skunked },
+                { icon: '🐺', label: 'Loners made', value: player.euchre.loners },
+                { icon: '🛡️', label: 'Euchres', value: player.euchre.euchres },
+              ].map((stat) => (
+                <div key={stat.label} className="p-2 rounded-xl text-center" style={{ background: 'rgba(0,0,0,0.04)' }}>
+                  <div className="text-lg leading-none mb-1">{stat.icon}</div>
+                  <div className="font-display text-xl" style={{ color: 'var(--color-text-primary)' }}>{stat.value}</div>
+                  <div className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>{stat.label}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         {/* Season breakdown */}
         {player.seasons && player.seasons.length > 0 && (
           <div className="mt-5 pt-4 border-t" style={{ borderColor: 'var(--color-border)' }}>

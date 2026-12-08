@@ -4,6 +4,17 @@ import { leaguePath } from '../contexts/LeagueContext';
 import { useAuth } from '../hooks/useAuth';
 import { getSport } from '../sports';
 
+// Line-drawn sport icons for the bar, in the same style as the tab icons
+// below so they follow its colours (cream idle, gold active). An emoji keeps
+// its own colours — a black ♠️ vanished on euchre's dark oxblood bar.
+const SPORT_TAB_SVGS = {
+  spade: (
+    <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8} strokeLinejoin="round">
+      <path d="M12 3C9.5 6.2 5 8.9 5 12.6C5 14.9 6.8 16.6 8.9 16.6C10.1 16.6 11.1 16.1 11.8 15.3L10.6 21H13.4L12.2 15.3C12.9 16.1 13.9 16.6 15.1 16.6C17.2 16.6 19 14.9 19 12.6C19 8.9 14.5 6.2 12 3Z" />
+    </svg>
+  ),
+};
+
 const TAB_DEFS = [
   {
     key: 'games',
@@ -64,12 +75,18 @@ export default function BottomNav() {
   const sportCount = new Set((leagues || []).map((l) => l.sport || 'cornhole')).size;
   const onHouse = pathname.startsWith('/house') || (pathname === '/' && sportCount >= 2);
   if (onHouse) return null;
-  // Per-sport icon overrides (registry). Today only the Games tab swaps — pool
-  // shows 🎱 instead of the cornhole-board SVG. Falls back to the built-in icon.
+  // Per-sport icon overrides (registry). Today only the Games tab swaps: pool
+  // shows the 🎱 emoji, euchre a line-drawn spade ({ svg: 'spade' }) that takes
+  // the bar's colours. Falls back to the built-in cornhole-board icon.
   const sportIcons = getSport(sport).icons || {};
+  const overrideIcon = (override) => {
+    if (override && typeof override === 'object' && SPORT_TAB_SVGS[override.svg]) return SPORT_TAB_SVGS[override.svg];
+    if (typeof override === 'string') return <span className="text-xl leading-none" aria-hidden="true">{override}</span>;
+    return null;
+  };
   const tab = (t) => {
-    const override = sportIcons[t.key];
-    return { ...t, to: leaguePath(currentSlug, t.key), icon: override ? <span className="text-xl leading-none" aria-hidden="true">{override}</span> : t.icon };
+    const icon = overrideIcon(sportIcons[t.key]);
+    return { ...t, to: leaguePath(currentSlug, t.key), icon: icon || t.icon };
   };
   // Games/Standings flank the left; Stats/Trash the right; Home sits raised in
   // the middle (a FAB-style tab) and returns to the league home screen.

@@ -48,6 +48,8 @@ const SCHEMA_SQL = `
     sport TEXT NOT NULL DEFAULT 'cornhole',
     -- migration 021: per-league race-to-N target (NULL = off)
     race_to_target INTEGER,
+    -- migration 027: euchre house rules
+    house_rules_json TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
   INSERT OR IGNORE INTO leagues (id, slug, name, plan) VALUES (1, 'cornhole249', 'Cornhole249', 'pro');
@@ -143,7 +145,10 @@ const SCHEMA_SQL = `
     -- migration 020: balls left on table for loser (pool ELO margin)
     balls_remaining INTEGER,
     -- migration 025: cutthroat finish order (1=winner, 2=runner-up, 3=last)
-    placement INTEGER
+    placement INTEGER,
+    -- migration 027: euchre per-team counts (NULL off-euchre / not recorded)
+    loners INTEGER,
+    euchres INTEGER
   );
   CREATE TABLE IF NOT EXISTS comments (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -198,6 +203,8 @@ const SCHEMA_SQL = `
     team2_player_ids TEXT NOT NULL DEFAULT '[]',
     team1_score INTEGER NOT NULL,
     team2_score INTEGER NOT NULL,
+    -- migration 027: first submitter's euchre counts
+    extras_json TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
   CREATE TABLE IF NOT EXISTS tournaments (

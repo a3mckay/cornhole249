@@ -16,7 +16,14 @@ export const DEFAULT_CUSTOM_RULES = {
   tiebreaker: 'tie_stands',
 };
 
-const LeagueContext = createContext({ slug: 'cornhole249', leagueId: 1, plan: 'free', userPendingRequest: false, leagueRules: 'hamilton', customRules: null, theme: null, sport: 'cornhole', raceToTarget: null });
+const LeagueContext = createContext({ slug: 'cornhole249', leagueId: 1, plan: 'free', userPendingRequest: false, leagueRules: 'hamilton', customRules: null, theme: null, sport: 'cornhole', raceToTarget: null, houseRules: {} });
+
+/** house_rules_json arrives as an object (Postgres JSONB) or a JSON string. */
+function parseHouseRules(raw) {
+  if (!raw) return {};
+  if (typeof raw === 'object') return raw;
+  try { return JSON.parse(raw) || {}; } catch { return {}; }
+}
 
 /**
  * React Router v6 layout route component.
@@ -65,6 +72,8 @@ export function LeagueProvider({ slug: slugProp }) {
     if (knownSport) setSport(knownSport);
   }, [slug, knownSport]);
   const [raceToTarget, setRaceToTarget] = useState(null);
+  // Euchre house rules the league has ticked ({ stick_the_dealer: true, … }).
+  const [houseRules, setHouseRules] = useState({});
 
   // Track which CSS variable overrides we've applied so we can clean them up on unmount / slug change
   const appliedThemeRef = useRef(null);
@@ -81,6 +90,7 @@ export function LeagueProvider({ slug: slugProp }) {
         setTheme(league?.theme_json || null);
         setSport(league?.sport || DEFAULT_SPORT);
         setRaceToTarget(league?.race_to_target != null ? Number(league.race_to_target) : null);
+        setHouseRules(parseHouseRules(league?.house_rules_json));
         // Always reflect the league's REAL plan (plan_override wins — that's the
         // superadmin comp set via /admin). cornhole249 used to be hardcoded 'pro'
         // here, which split-brained the UI (server enforced the real plan, client
@@ -99,6 +109,7 @@ export function LeagueProvider({ slug: slugProp }) {
         setTheme(null);
         setSport(DEFAULT_SPORT);
         setRaceToTarget(null);
+        setHouseRules({});
       });
   }, [slug]);
 
@@ -211,7 +222,7 @@ export function LeagueProvider({ slug: slugProp }) {
   const passExpired = daysRemaining !== null && daysRemaining <= 0;
 
   return (
-    <LeagueContext.Provider value={{ slug, leagueId, plan, expiresAt, graceEndsAt, leagueName, tagline, createdAt, userPendingRequest, leagueRules, customRules, theme, sport, raceToTarget }}>
+    <LeagueContext.Provider value={{ slug, leagueId, plan, expiresAt, graceEndsAt, leagueName, tagline, createdAt, userPendingRequest, leagueRules, customRules, theme, sport, raceToTarget, houseRules, setHouseRules }}>
       {isFrozen && (
         <div
           className="px-4 py-2.5 text-sm font-ui flex items-center gap-3"

@@ -103,6 +103,32 @@ const SPORTS = {
       );
     },
   },
+
+  // Sport #3 (EUCHRE_PLAN.md). Partners only, games to 10, winner finishes on
+  // 10–13, loser 0–9 (rules in lib/euchre.js). Margin uses the cornhole points
+  // curve, which gives exactly the agreed swings: 10–9 = 1.05×, 10–5 = 1.25×,
+  // a 10–0 skunk = the 1.5× cap.
+  euchre: {
+    key: 'euchre',
+    displayName: 'Euchre',
+    emoji: '♠️',
+    accent: { primary: '#8E1B2C', secondary: '#C9A227' },
+    outdoor: false, // indoor — no weather fetch / card / location prompt
+    scoreModel: 'points',
+    formats: ['2v2'],
+    gameTypes: ['2v2'],
+    formatLabels: { '2v2': 'Partnerships', players: 'Players' },
+    scoringRules: false,
+    raceToTarget: false,
+    skunk: true, // a 10–0 shutout is a "skunk" (replaces the Shutout achievement)
+    variants: null,
+    marginFn(winnerRow, loserRow /* , game */) {
+      return pointMarginMultiplier(
+        winnerRow ? winnerRow.score : 0,
+        loserRow ? loserRow.score : 0
+      );
+    },
+  },
 };
 
 const DEFAULT_SPORT = 'cornhole';

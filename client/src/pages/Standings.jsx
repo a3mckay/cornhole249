@@ -6,7 +6,7 @@ import StandingsTable from '../components/StandingsTable';
 import ShareButton from '../components/ShareButton';
 import { standingsApi } from '../api';
 import { useLeague, useLeaguePath } from '../contexts/LeagueContext';
-import { standingsViews, formatLabel } from '../sports';
+import { standingsViews, formatLabel, getSport } from '../sports';
 
 // Pool variant tabs (sport === 'pool' only).
 const POOL_VARIANT_TABS = [
@@ -202,7 +202,7 @@ export default function Standings() {
       ) : error ? (
         <div className="card text-center py-8 font-ui" style={{ color: 'var(--color-danger)' }}>{error}</div>
       ) : (
-        <StandingsTable data={data} type={isCutthroatTab ? '1v1' : type} cutthroat={isCutthroatTab} />
+        <StandingsTable data={data} type={isCutthroatTab ? '1v1' : type} cutthroat={isCutthroatTab} showSkunks={!!getSport(sport).skunk} />
       )}
 
       {/* Win% Over Time Chart */}

@@ -48,8 +48,13 @@ const FULL_COLS = [
   { key: 'last5', label: 'Last 5' },
 ];
 
-export default function StandingsTable({ data, type = '1v1', cutthroat = false }) {
-  const COLS = cutthroat ? CUTTHROAT_COLS : FULL_COLS;
+// showSkunks: euchre adds a 🦨 column (wins where the other team never scored).
+export default function StandingsTable({ data, type = '1v1', cutthroat = false, showSkunks = false }) {
+  const COLS = cutthroat
+    ? CUTTHROAT_COLS
+    : showSkunks
+      ? FULL_COLS.flatMap((c) => (c.key === 'plus_minus' ? [{ key: 'skunks', label: '🦨' }, c] : [c]))
+      : FULL_COLS;
   // Pair rows (2v2 partnerships) vs individual rows ('1v1', 'players', cutthroat).
   const isPairs = type === '2v2';
   const lp = useLeaguePath();
@@ -168,6 +173,9 @@ export default function StandingsTable({ data, type = '1v1', cutthroat = false }
                     <td className="px-3 py-2 tabular-nums text-red-300">{row.losses}</td>
                     <td className="px-3 py-2 tabular-nums font-bold text-amber-300">{row.pts}</td>
                     <td className="px-3 py-2 tabular-nums">{row.win_pct}%</td>
+                    {showSkunks && (
+                      <td className="px-3 py-2 tabular-nums" title="Skunks: wins where the other team never scored">{row.skunks ?? 0}</td>
+                    )}
                     <td
                       className="px-3 py-2 tabular-nums font-semibold"
                       style={{ color: row.plus_minus > 0 ? '#86efac' : row.plus_minus < 0 ? '#fca5a5' : undefined }}
