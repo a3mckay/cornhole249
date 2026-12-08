@@ -292,7 +292,7 @@ router.patch('/:slug', requireAuth, async (req, res) => {
       name, is_public, rules, use_case, tagline, custom_rules_json, theme_json,
       score_submit_policy, tournament_create_policy,
       score_submit_allowed_ids, tournament_create_allowed_ids,
-      score_verify_mode, race_to_target,
+      score_verify_mode, race_to_target, house_rules_json,
     } = req.body;
     const updates = {};
     if (name !== undefined) {
@@ -353,6 +353,29 @@ router.patch('/:slug', requireAuth, async (req, res) => {
           return res.status(400).json({ error: 'race_to_target must be an integer between 1 and 99, or null' });
         }
         updates.race_to_target = n;
+      }
+    }
+
+    // Euchre house rules: { stick_the_dealer: true, … } — known keys, booleans
+    // only, and only for sports that have house rules. null clears them.
+    if (house_rules_json !== undefined) {
+      if (league.sport !== 'euchre') {
+        return res.status(400).json({ error: 'House rules are only available for euchre leagues' });
+      }
+      if (house_rules_json === null) {
+        updates.house_rules_json = null;
+      } else {
+        const { HOUSE_RULE_KEYS } = require('../lib/euchre');
+        if (typeof house_rules_json !== 'object' || Array.isArray(house_rules_json)) {
+          return res.status(400).json({ error: 'house_rules_json must be an object' });
+        }
+        const clean = {};
+        for (const [k, v] of Object.entries(house_rules_json)) {
+          if (!HOUSE_RULE_KEYS.includes(k)) return res.status(400).json({ error: `Unknown house rule: ${k}` });
+          if (typeof v !== 'boolean') return res.status(400).json({ error: `House rule ${k} must be true or false` });
+          clean[k] = v;
+        }
+        updates.house_rules_json = JSON.stringify(clean);
       }
     }
 

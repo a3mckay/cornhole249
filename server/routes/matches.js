@@ -161,7 +161,7 @@ async function loadMatch(db, id) {
     const parts = await db
       .selectFrom('game_participants as gp')
       .innerJoin('users as u', 'u.id', 'gp.user_id')
-      .select(['gp.game_id', 'gp.user_id', 'gp.team', 'gp.is_winner', 'gp.balls_remaining', 'u.display_name', 'u.nickname'])
+      .select(['gp.game_id', 'gp.user_id', 'gp.team', 'gp.is_winner', 'gp.balls_remaining', 'gp.score', 'gp.loners', 'gp.euchres', 'u.display_name', 'u.nickname'])
       .where('gp.game_id', 'in', ids)
       .execute();
     gamesOut = games.map((g) => ({ ...g, participants: parts.filter((p) => p.game_id === g.id) }));

@@ -53,6 +53,29 @@ export const SPORTS = {
     // Pool's Games tab swaps the cornhole board for the 🎱 emoji.
     icons: { games: '🎱' },
   },
+  // Sport #3 (EUCHRE_PLAN.md): partners only, card-room crimson theme.
+  euchre: {
+    key: 'euchre',
+    displayName: 'Euchre',
+    emoji: '♠️',
+    accent: { primary: '#8E1B2C', secondary: '#C9A227' },
+    scoreModel: 'points', // always a numeric score (10–6, 10–0, …)
+    outdoor: false, // indoor — hide weather card/badge, no location prompt
+    formats: ['2v2'], // partners only → 'players' + 'Partnerships' standings
+    formatLabels: { '2v2': 'Partnerships', players: 'Players' },
+    scoringRules: false,
+    raceToTarget: false,
+    skunk: true, // 10–0 is a skunk 🦨 (chips, standings column, achievement)
+    houseRules: true, // admins tick their table's house rules
+    chrome: {
+      navbar: '#2A1418',     // dark oxblood rail
+      themeColor: '#2A1418',
+      favicon: '/favicon-euchre.svg',
+    },
+    // Line-drawn spade (BottomNav SPORT_TAB_SVGS) — the ♠️ emoji is black and
+    // disappeared on the dark oxblood bar.
+    icons: { games: { svg: 'spade' } },
+  },
 };
 
 export const DEFAULT_SPORT = 'cornhole';

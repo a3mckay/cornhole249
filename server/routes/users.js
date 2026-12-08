@@ -112,6 +112,33 @@ router.get('/:id', async (req, res) => {
     const wins = parseInt(stats.wins) || 0;
     const losses = parseInt(stats.losses) || 0;
 
+    // Euchre extras on a euchre league's profile: skunks given / times skunked
+    // (losers on 0) and the player's team loner + euchre totals.
+    let euchre;
+    if (leagueId && (req.league?.sport || DEFAULT_SPORT) === 'euchre') {
+      const { rows: eRows } = await sql`
+        SELECT
+          SUM(CASE WHEN gp.is_winner = 1 AND COALESCE(opp.total_score, 0) = 0 THEN 1 ELSE 0 END) as skunks,
+          SUM(CASE WHEN gp.is_winner = 0 AND gp.score = 0 THEN 1 ELSE 0 END) as skunked,
+          SUM(COALESCE(gp.loners, 0)) as loners,
+          SUM(COALESCE(gp.euchres, 0)) as euchres
+        FROM game_participants gp
+        JOIN games g ON g.id = gp.game_id
+        LEFT JOIN (
+          SELECT game_id, team, MAX(score) as total_score
+          FROM game_participants GROUP BY game_id, team
+        ) opp ON opp.game_id = gp.game_id AND opp.team != gp.team
+        WHERE gp.user_id = ${userId} ${leagueCond}
+      `.execute(db);
+      const e = eRows[0] || {};
+      euchre = {
+        skunks: parseInt(e.skunks) || 0,
+        skunked: parseInt(e.skunked) || 0,
+        loners: parseInt(e.loners) || 0,
+        euchres: parseInt(e.euchres) || 0,
+      };
+    }
+
     res.json({
       ...user,
       career: {
@@ -129,6 +156,7 @@ router.get('/:id', async (req, res) => {
         wins: parseInt(s.wins),
         losses: parseInt(s.losses),
       })),
+      ...(euchre ? { euchre } : {}),
     });
   } catch (e) {
     res.status(500).json({ error: e.message });

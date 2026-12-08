@@ -8,6 +8,9 @@ import OddsBar from '../components/OddsBar';
 import ShareButton from '../components/ShareButton';
 import { variantLabel, getSport, earlyLossNote, EIGHT_BALL_END_CONDITIONS, sportFormats } from '../sports';
 import { useLeaguePath, useLeague } from '../contexts/LeagueContext';
+import { lonerChip, euchreChip, gameFlourish, validateEuchreResult } from '../lib/euchre';
+import { TeamChips } from '../components/GameCard';
+import { Stepper } from '../components/EuchreScoreEntry';
 
 export default function GameDetail() {
   const { id } = useParams();
@@ -16,6 +19,7 @@ export default function GameDetail() {
   const lp = useLeaguePath();
   const { sport, raceToTarget, leagueName } = useLeague();
   const isOutdoor = getSport(sport).outdoor !== false;
+  const isEuchre = sport === 'euchre';
   const [game, setGame] = useState(null);
   const [odds, setOdds] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -69,6 +73,11 @@ export default function GameDetail() {
       t2_score: t2[0]?.score ?? '',
       balls_remaining: loser?.balls_remaining ?? '',
       eight_ball_end_condition: game.eight_ball_end_condition || '',
+      // Euchre per-team counts (team-owned; 0 = none recorded).
+      team1_loners: t1[0]?.loners ?? 0,
+      team1_euchres: t1[0]?.euchres ?? 0,
+      team2_loners: t2[0]?.loners ?? 0,
+      team2_euchres: t2[0]?.euchres ?? 0,
     });
     venuesApi.list().then(setEditVenues).catch(() => {});
     setEditError('');
@@ -90,6 +99,14 @@ export default function GameDetail() {
       setEditError('Games cannot end in a tie');
       return;
     }
+    if (isEuchre) {
+      const err = validateEuchreResult({
+        t1Score: t1s, t2Score: t2s,
+        t1Loners: editFields.team1_loners, t1Euchres: editFields.team1_euchres,
+        t2Loners: editFields.team2_loners, t2Euchres: editFields.team2_euchres,
+      }, { team1: teamLabel(team1), team2: teamLabel(team2) });
+      if (err) { setEditError(err); return; }
+    }
     setEditSaving(true);
     setEditError('');
     try {
@@ -103,6 +120,12 @@ export default function GameDetail() {
           ? {
             balls_remaining: editFields.balls_remaining === '' ? null : parseInt(editFields.balls_remaining),
             eight_ball_end_condition: editFields.eight_ball_end_condition || null,
+          }
+          : {}),
+        ...(isEuchre
+          ? {
+            team1_loners: editFields.team1_loners, team1_euchres: editFields.team1_euchres,
+            team2_loners: editFields.team2_loners, team2_euchres: editFields.team2_euchres,
           }
           : {}),
       });
@@ -141,6 +164,13 @@ export default function GameDetail() {
   const loserBalls = loserParticipant?.balls_remaining;
 
   const teamLabel = (players) => players.map((p) => p.display_name).join(' & ');
+  // Euchre flourishes: per-team chips + whole-game line (🦨 skunk / 😬 nail-biter).
+  const euchreTeamChips = (team) => (team[0]
+    ? [lonerChip(team[0].loners || 0), euchreChip(team[0].euchres || 0)].filter(Boolean)
+    : []);
+  const euchreFlourish = isEuchre
+    ? gameFlourish(Math.max(t1Score, t2Score), Math.min(t1Score, t2Score), teamLabel(t1Won ? team2 : team1))
+    : null;
 
   // Score cell: a number for rack/points games; "Winner" + the loser's
   // balls-left for win/loss-only games (single 8-ball, cutthroat, …).
@@ -244,6 +274,7 @@ export default function GameDetail() {
             </div>
             {renderScore(t1Won)}
             {t1Won && <div className="text-2xl mt-1">🏆</div>}
+            {isEuchre && <div className="flex justify-center"><TeamChips chips={euchreTeamChips(team1)} /></div>}
           </div>
 
           {/* VS */}
@@ -296,10 +327,22 @@ export default function GameDetail() {
                 </div>
                 {renderScore(!t1Won)}
                 {!t1Won && <div className="text-2xl mt-1">🏆</div>}
+                {isEuchre && <div className="flex justify-center"><TeamChips chips={euchreTeamChips(team2)} /></div>}
               </>
             )}
           </div>
         </div>
+
+        {euchreFlourish && (
+          <div className="flex justify-center mt-4 pt-3 border-t" style={{ borderColor: 'var(--color-border)' }}>
+            <span
+              className="px-3 py-1 rounded-full text-sm font-ui font-bold"
+              style={{ background: 'color-mix(in srgb, var(--color-primary) 12%, transparent)', color: 'var(--color-primary)' }}
+            >
+              {euchreFlourish}
+            </span>
+          </div>
+        )}
 
         {earlyLoss && (
           <div className="flex justify-center mt-4 pt-3 border-t" style={{ borderColor: 'var(--color-border)' }}>
@@ -410,6 +453,30 @@ export default function GameDetail() {
                 />
               </div>
             </div>
+            {isEuchre && (
+              <div className="p-3 rounded-xl border" style={{ borderColor: 'var(--color-border)', background: 'var(--color-surface)' }}>
+                <div className="text-xs font-ui font-semibold mb-2" style={{ color: 'var(--color-text-secondary)' }}>
+                  ♠️ Euchre: winners finish on 10–13, losers 0–9. Loners & euchres (optional):
+                </div>
+                {[{ team: team1, lk: 'team1_loners', ek: 'team1_euchres' }, { team: team2, lk: 'team2_loners', ek: 'team2_euchres' }].map((t) => (
+                  <div key={t.lk} className="mb-2 last:mb-0">
+                    <div className="font-ui font-semibold text-sm mb-1 truncate" style={{ color: 'var(--color-text-primary)' }}>{teamLabel(t.team)}</div>
+                    <div className="flex items-center gap-x-5 gap-y-2 flex-wrap">
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm font-ui w-[5.75rem] whitespace-nowrap" style={{ color: 'var(--color-text-secondary)' }}>🐺 Loners</span>
+                        <Stepper size="sm" value={Number(editFields[t.lk]) || 0} min={0} max={13} label={`${teamLabel(t.team)} loners`}
+                          onChange={(n) => setEditFields((f) => ({ ...f, [t.lk]: n }))} />
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm font-ui w-[5.75rem] whitespace-nowrap" style={{ color: 'var(--color-text-secondary)' }}>🛡️ Euchres</span>
+                        <Stepper size="sm" value={Number(editFields[t.ek]) || 0} min={0} max={6} label={`${teamLabel(t.team)} euchres`}
+                          onChange={(n) => setEditFields((f) => ({ ...f, [t.ek]: n }))} />
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
             {game.game_variant === 'eight_ball' && (
               <div>
                 <label className="block text-xs font-ui font-semibold mb-1" style={{ color: 'var(--color-text-secondary)' }}>

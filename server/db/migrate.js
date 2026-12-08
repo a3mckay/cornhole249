@@ -39,6 +39,7 @@ const MIGRATIONS = [
   { name: '024_stub_player',                   file: './migrations/024_stub_player' },
   { name: '025_cutthroat_placement',           file: './migrations/025_cutthroat_placement' },
   { name: '026_comp_superadmin_leagues',       file: './migrations/026_comp_superadmin_leagues' },
+  { name: '027_euchre',                        file: './migrations/027_euchre' },
 ];
 
 async function run(db) {

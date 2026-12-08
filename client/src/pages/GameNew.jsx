@@ -5,6 +5,7 @@ import { useAuth } from '../hooks/useAuth';
 import { useLeague, useLeaguePath } from '../contexts/LeagueContext';
 import { capture } from '../lib/analytics';
 import { getSport, EIGHT_BALL_END_CONDITIONS, sportFormats } from '../sports';
+import EuchreScoreEntry, { EMPTY_EUCHRE, euchreScores, euchreEntryError } from '../components/EuchreScoreEntry';
 
 function PlayerSelect({ players, value, onChange, exclude, label, loading }) {
   // Convert all IDs to numbers for a type-safe comparison
@@ -40,6 +41,10 @@ export default function GameNew({ onAchievement }) {
   const { user } = useAuth();
   const { leagueRules, customRules, sport, raceToTarget } = useLeague();
   const isPool = sport === 'pool';
+  // Euchre: partners only; the result is entered as "who won + losing team's
+  // points" (components/EuchreScoreEntry), not two typed scores.
+  const isEuchre = sport === 'euchre';
+  const [euchre, setEuchre] = useState(EMPTY_EUCHRE);
   // Indoor sports (pool, …) don't track weather, so we don't prompt for or
   // require a venue location. Cornhole (outdoor) keeps the existing flow.
   const isOutdoor = getSport(sport).outdoor !== false;
@@ -136,6 +141,12 @@ export default function GameNew({ onAchievement }) {
 
   const selectedIds = [t1p1, t1p2, t2p1, t2p2].filter(Boolean);
   const hasDuplicates = new Set(selectedIds).size !== selectedIds.length;
+  // Step 2 can continue once everyone's picked and the result is complete.
+  const step2Ready = !!allSelected() && !hasDuplicates && (
+    isEuchre
+      ? !euchreEntryError(euchre, {})
+      : (isCutthroat || winLossMode || (!!t1score && !!t2score))
+  );
 
   const getLocationForNew = () => {
     setGeoLoading(true);
@@ -187,9 +198,13 @@ export default function GameNew({ onAchievement }) {
     const errs = [];
     if (!allSelected()) errs.push('Select all players');
     if (hasDuplicates) errs.push('A player cannot be on both teams');
+    if (isEuchre) {
+      const err = euchreEntryError(euchre, { team1: teamName([t1p1, t1p2], 'Team 1'), team2: teamName([t2p1, t2p2], 'Team 2') });
+      if (err) errs.push(err);
+    }
     // Numeric scores only apply to cornhole and race-on pool. Cutthroat and
     // per-game win/loss pool derive the winner without a typed score.
-    if (!isCutthroat && !winLossMode) {
+    if (!isCutthroat && !winLossMode && !isEuchre) {
       const s1 = parseInt(t1score);
       const s2 = parseInt(t2score);
       if (isNaN(s1) || isNaN(s2) || s1 < 0 || s2 < 0) errs.push(`${scoreLabel} must be non-negative integers`);
@@ -222,8 +237,12 @@ export default function GameNew({ onAchievement }) {
 
       // Win/loss mode encodes the result as 1–0 from the winner pick; numeric
       // modes (cornhole, race-on pool) read the typed scores.
-      const s1 = winLossMode ? (poolWinner === 'team1' ? 1 : 0) : parseInt(t1score);
-      const s2 = winLossMode ? (poolWinner === 'team1' ? 0 : 1) : parseInt(t2score);
+      const euchreTotals = isEuchre ? euchreScores(euchre) : null;
+      const s1 = isEuchre ? euchreTotals.t1Score : winLossMode ? (poolWinner === 'team1' ? 1 : 0) : parseInt(t1score);
+      const s2 = isEuchre ? euchreTotals.t2Score : winLossMode ? (poolWinner === 'team1' ? 0 : 1) : parseInt(t2score);
+      // Euchre counts are per TEAM — sent on each partner's entry.
+      const t1Extra = isEuchre ? { loners: euchre.t1Loners, euchres: euchre.t1Euchres } : {};
+      const t2Extra = isEuchre ? { loners: euchre.t2Loners, euchres: euchre.t2Euchres } : {};
 
       let team1, team2;
       if (isCutthroat) {
@@ -239,8 +258,8 @@ export default function GameNew({ onAchievement }) {
         team1 = [{ user_id: t1p1, score: s1 }];
         team2 = [{ user_id: t2p1, score: s2 }];
       } else {
-        team1 = [{ user_id: t1p1, score: s1 }, { user_id: t1p2, score: s1 }];
-        team2 = [{ user_id: t2p1, score: s2 }, { user_id: t2p2, score: s2 }];
+        team1 = [{ user_id: t1p1, score: s1, ...t1Extra }, { user_id: t1p2, score: s1, ...t1Extra }];
+        team2 = [{ user_id: t2p1, score: s2, ...t2Extra }, { user_id: t2p2, score: s2, ...t2Extra }];
       }
 
       const payload = {
@@ -336,8 +355,22 @@ export default function GameNew({ onAchievement }) {
           </div>
         )}
 
+        {/* Step 1 (euchre): partners only — nothing to choose, just the format. */}
+        {step === 1 && isEuchre && (
+          <div>
+            <h2 className="font-display text-2xl mb-3" style={{ color: 'var(--color-text-primary)' }}>♠️ Euchre</h2>
+            <div className="p-4 rounded-2xl border-2 text-center" style={{ borderColor: 'var(--color-primary)', background: 'color-mix(in srgb, var(--color-primary) 8%, transparent)' }}>
+              <div className="font-display text-3xl mb-1" style={{ color: 'var(--color-text-primary)' }}>Partners</div>
+              <div className="text-sm font-ui" style={{ color: 'var(--color-text-secondary)' }}>Two teams of two · first to 10</div>
+            </div>
+            <button onClick={() => setStep(2)} className="btn btn-primary w-full mt-6">
+              Next →
+            </button>
+          </div>
+        )}
+
         {/* Step 1: Game Type */}
-        {step === 1 && !isPool && (
+        {step === 1 && !isPool && !isEuchre && (
           <div>
             <h2 className="font-display text-2xl mb-4" style={{ color: 'var(--color-text-primary)' }}>Select Game Type</h2>
             <div className="grid grid-cols-2 gap-4">
@@ -458,7 +491,7 @@ export default function GameNew({ onAchievement }) {
                   </div>
                 )}
               </div>
-              {!isCutthroat && !winLossMode && (
+              {!isCutthroat && !winLossMode && !isEuchre && (
                 <input
                   type="number"
                   min="0"
@@ -487,7 +520,7 @@ export default function GameNew({ onAchievement }) {
                   </div>
                 )}
               </div>
-              {!isCutthroat && !winLossMode && (
+              {!isCutthroat && !winLossMode && !isEuchre && (
                 <input
                   type="number"
                   min="0"
@@ -500,6 +533,16 @@ export default function GameNew({ onAchievement }) {
                 />
               )}
             </div>
+
+            {/* Euchre: who won + losing team's points (+ optional loners/euchres). */}
+            {isEuchre && (
+              <EuchreScoreEntry
+                team1Name={teamName([t1p1, t1p2], 'Team 1')}
+                team2Name={teamName([t2p1, t2p2], 'Team 2')}
+                value={euchre}
+                onChange={setEuchre}
+              />
+            )}
 
             {/* Cutthroat: which loser finished 2nd (runner-up) vs 3rd (last).
                 Only meaningful once both losers are picked. */}
@@ -637,9 +680,9 @@ export default function GameNew({ onAchievement }) {
               <button onClick={() => setStep(1)} className="btn btn-ghost flex-1">← Back</button>
               <button
                 onClick={() => setStep(3)}
-                disabled={!allSelected() || hasDuplicates || (!isCutthroat && !winLossMode && (!t1score || !t2score))}
+                disabled={!step2Ready}
                 className="btn btn-primary flex-2 flex-1"
-                style={{ opacity: (!allSelected() || (!isCutthroat && !winLossMode && (!t1score || !t2score))) ? 0.5 : 1 }}
+                style={{ opacity: step2Ready ? 1 : 0.5 }}
               >
                 Next →
               </button>

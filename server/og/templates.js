@@ -463,7 +463,28 @@ function gameCard(game) {
             game.venue || 'Somewhere'
           )
         ),
-        game.weather &&
+        // Whole-game flourish (euchre: 🦨 Skunked! / 😬 Nail-biter), in the
+        // sport's accent. Indoor sports have no weather, so it takes that slot.
+        game.flourish &&
+          h(
+            'div',
+            {
+              style: {
+                display: 'flex',
+                alignItems: 'center',
+                gap: 10,
+                background: soft(0.12),
+                border: `2px solid ${soft(0.45)}`,
+                color: C.primary,
+                borderRadius: 999,
+                padding: '6px 18px',
+                fontWeight: 900,
+                fontSize: 24,
+              },
+            },
+            game.flourish
+          ),
+        !game.flourish && game.weather &&
           h(
             'div',
             {

@@ -7,6 +7,7 @@ const { recalculateAllElosBySport } = require('../lib/elo');
 const { persistSportRatings } = require('../lib/sportRatings');
 const { DEFAULT_SPORT, hasFormat } = require('../lib/sports');
 const { getSportRating } = require('../lib/sportRatings');
+const { validateEuchreResult } = require('../lib/euchre');
 const { evaluateAchievements } = require('../lib/achievements');
 
 // GET /api/tournaments
@@ -167,13 +168,32 @@ router.patch('/matches/:id', requireAuth, async (req, res) => {
     if (!winner_team || ![1, 2].includes(winner_team)) {
       return res.status(400).json({ error: 'winner_team (1 or 2) required' });
     }
+    const hasScores = score_team1 != null && score_team1 !== '' && score_team2 != null && score_team2 !== '';
+    if (hasScores) {
+      const a = parseInt(score_team1);
+      const b = parseInt(score_team2);
+      if ((winner_team === 1 && a <= b) || (winner_team === 2 && b <= a)) {
+        return res.status(400).json({ error: 'The winner must have the higher score' });
+      }
+    }
+
+    // Euchre brackets follow the same score rules as logging a game.
+    const { rows: tSportRows } = await sql`
+      SELECT l.sport FROM tournaments t JOIN leagues l ON l.id = t.league_id WHERE t.id = ${match.tournament_id}
+    `.execute(db);
+    if (tSportRows[0]?.sport === 'euchre') {
+      if (!hasScores) return res.status(400).json({ error: 'Enter both teams\' points' });
+      const err = validateEuchreResult({ t1Score: parseInt(score_team1), t2Score: parseInt(score_team2) });
+      if (err) return res.status(400).json({ error: err });
+    }
 
     await db
       .updateTable('tournament_matches')
       .set({
         winner_team,
-        score_team1: score_team1 || null,
-        score_team2: score_team2 || null,
+        // A 0 score (e.g. a skunk) is a real score — it used to be saved as null.
+        score_team1: hasScores ? parseInt(score_team1) : null,
+        score_team2: hasScores ? parseInt(score_team2) : null,
         played_at: new Date().toISOString(),
       })
       .where('id', '=', matchId)
@@ -188,7 +208,7 @@ router.patch('/matches/:id', requireAuth, async (req, res) => {
       .where('id', '=', match.tournament_id)
       .executeTakeFirst();
 
-    if (matchT1Ids.length && matchT2Ids.length && score_team1 != null && score_team2 != null) {
+    if (matchT1Ids.length && matchT2Ids.length && hasScores) {
       const s1 = parseInt(score_team1);
       const s2 = parseInt(score_team2);
 

@@ -274,14 +274,46 @@ async function processLeague(league, db, label) {
     }));
   }
 
-  // Sections follow the sport: 1v1 + 2v2 normally; a partners-only sport gets
-  // one individual table over all its games (labelled "Players").
+  // Top-5 partnerships (pairs) across the league's 2v2 games.
+  async function pairStandings() {
+    const { rows } = await sql`
+      SELECT gp.game_id, gp.team, gp.user_id, gp.is_winner, u.display_name
+      FROM game_participants gp
+      JOIN games g ON gp.game_id = g.id
+      JOIN users u ON gp.user_id = u.id
+      WHERE g.league_id = ${league.id} AND g.game_type = '2v2'
+      ORDER BY gp.game_id, gp.team, gp.user_id
+    `.execute(db);
+    const teams = new Map(); // "gameId:team" → rows
+    for (const r of rows) {
+      const k = `${r.game_id}:${r.team}`;
+      if (!teams.has(k)) teams.set(k, []);
+      teams.get(k).push(r);
+    }
+    const pairs = new Map();
+    for (const members of teams.values()) {
+      if (members.length !== 2) continue;
+      const sorted = [...members].sort((a, b) => a.user_id - b.user_id);
+      const key = sorted.map((m) => m.user_id).join('-');
+      if (!pairs.has(key)) pairs.set(key, { name: sorted.map((m) => m.display_name).join(' & '), wins: 0, losses: 0, gp: 0 });
+      const p = pairs.get(key);
+      p.gp++;
+      if (Number(members[0].is_winner) === 1) p.wins++; else p.losses++;
+    }
+    return [...pairs.values()]
+      .sort((a, b) => b.wins - a.wins || b.gp - a.gp)
+      .slice(0, 5)
+      .map((p, i) => ({ rank: i + 1, ...p, win_pct: p.gp > 0 ? Math.round((p.wins / p.gp) * 100) : 0 }));
+  }
+
+  // Sections follow the sport: 1v1 + 2v2 normally; a partners-only sport
+  // (euchre) gets "Players" (each person, any partner) + "Partnerships".
   const partnersOnly = !hasFormat(league.sport, '1v1');
   const [standings1v1, standings2v2] = partnersOnly
-    ? [await standingsFor(null), []]
+    ? await Promise.all([standingsFor(null), pairStandings()])
     : await Promise.all([standingsFor('1v1'), standingsFor('2v2')]);
   const standingsLabels = partnersOnly
-    ? { first: formatLabel(league.sport, 'players'), firstType: 'players', second: null, secondType: null }
+    ? { first: formatLabel(league.sport, 'players'), firstType: 'players', second: formatLabel(league.sport, '2v2'), secondType: '2v2' }
     : { first: formatLabel(league.sport, '1v1'), firstType: null, second: formatLabel(league.sport, '2v2'), secondType: '2v2' };
 
   // ── 5. LLM-generated copy (once per league) ──────────────────────────────

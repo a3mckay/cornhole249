@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
 import { useLeague } from '../contexts/LeagueContext';
 import PoolRules from '../components/PoolRules';
+import EuchreRules from '../components/EuchreRules';
 
 // Sport → its own rules page. Cornhole (the default) renders the Hamilton/ACA
 // page below; every other live sport must have an entry here.
-const SPORT_RULES_PAGES = { pool: PoolRules };
+const SPORT_RULES_PAGES = { pool: PoolRules, euchre: EuchreRules };
 
 const RULESETS = {
   hamilton: {

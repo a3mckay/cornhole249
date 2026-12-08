@@ -7,6 +7,7 @@ import UpgradeModal from '../components/UpgradeModal';
 import InviteKit from '../components/InviteKit';
 import { useInstallPrompt } from '../hooks/useInstallPrompt';
 import { getSport } from '../sports';
+import { HOUSE_RULES } from '../lib/euchre';
 
 const ROLE_BADGE = {
   owner: { label: 'Owner', bg: '#FEF3C7', color: '#92400E' },
@@ -20,11 +21,28 @@ const ROLE_BADGE = {
 const RACE_TO_SUGGESTED = 7;
 
 export default function LeagueSettings() {
-  const { slug, sport } = useLeague();
+  const { slug, sport, houseRules, setHouseRules } = useLeague();
   // Sport capabilities (registry) — never gate on `sport !== 'pool'`, or every
   // new sport inherits the wrong settings (cornhole rules leaked into pool once).
   const hasScoringRules = !!getSport(sport).scoringRules;
   const hasRaceToTarget = !!getSport(sport).raceToTarget;
+  const hasHouseRules = !!getSport(sport).houseRules;
+  // Euchre house rules save as soon as they're toggled.
+  const [houseRulesSaving, setHouseRulesSaving] = useState(null); // key being saved
+  const [houseRulesError, setHouseRulesError] = useState('');
+  const toggleHouseRule = async (key) => {
+    const next = { ...(houseRules || {}), [key]: !(houseRules || {})[key] };
+    setHouseRulesSaving(key);
+    setHouseRulesError('');
+    try {
+      await leaguesApi.update(slug, { house_rules_json: next });
+      setHouseRules(next);
+    } catch (e) {
+      setHouseRulesError(e.response?.data?.error || 'Failed to save');
+    } finally {
+      setHouseRulesSaving(null);
+    }
+  };
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { user, leagues, refreshUser, loading: authLoading } = useAuth();
@@ -1665,6 +1683,46 @@ export default function LeagueSettings() {
             {controlsSuccess && <span className="font-ui text-sm" style={{ color: 'var(--color-primary)' }}>Saved!</span>}
             {controlsError && <span className="font-ui text-sm" style={{ color: 'var(--color-danger)' }}>{controlsError}</span>}
           </div>
+        </div>
+      )}
+
+      {/* Euchre house rules — shown on this league's Rules page */}
+      {canManage && hasHouseRules && (
+        <div className="card p-6">
+          <h2 className="font-display text-xl mb-1" style={{ color: 'var(--color-text-primary)' }}>
+            ♠️ House rules
+          </h2>
+          <p className="font-ui text-sm mb-5" style={{ color: 'var(--color-text-secondary)' }}>
+            Tick the house rules your table plays. They appear on this league's Rules page. Saved as you toggle.
+          </p>
+          <div className="flex flex-col gap-4">
+            {HOUSE_RULES.map((r) => {
+              const on = !!(houseRules || {})[r.key];
+              return (
+                <div key={r.key} className="flex items-start justify-between gap-4">
+                  <div>
+                    <div className="font-ui font-semibold text-sm" style={{ color: 'var(--color-text-primary)' }}>{r.emoji} {r.label}</div>
+                    <p className="font-ui text-xs mt-0.5" style={{ color: 'var(--color-text-secondary)' }}>{r.text}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => toggleHouseRule(r.key)}
+                    disabled={houseRulesSaving != null}
+                    className="relative inline-flex h-6 w-11 items-center rounded-full transition-colors flex-shrink-0 disabled:opacity-60"
+                    style={{ background: on ? 'var(--color-primary)' : 'var(--color-border)' }}
+                    aria-pressed={on}
+                    aria-label={r.label}
+                  >
+                    <span
+                      className="inline-block h-4 w-4 rounded-full bg-white transition-transform"
+                      style={{ transform: on ? 'translateX(22px)' : 'translateX(2px)' }}
+                    />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+          {houseRulesError && <p className="font-ui text-sm mt-3" style={{ color: 'var(--color-danger)' }}>{houseRulesError}</p>}
         </div>
       )}
 
