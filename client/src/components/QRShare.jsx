@@ -1,10 +1,12 @@
 import React, { useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 
-export default function QRShare({ inline = false }) {
+// `url` = what the QR opens. Defaults to the site itself (the floating site
+// share); the league Home page passes the league's own join link instead.
+export default function QRShare({ inline = false, url: urlProp, title = 'Scan to Join', caption }) {
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState(false);
-  const url = typeof window !== 'undefined' ? window.location.origin : '';
+  const url = urlProp || (typeof window !== 'undefined' ? window.location.origin : '');
 
   const handleCopy = () => {
     navigator.clipboard.writeText(url).then(() => {
@@ -17,8 +19,11 @@ export default function QRShare({ inline = false }) {
     return (
       <div className="card text-center" data-testid="qr-share-card">
         <div className="font-display text-xl mb-2" style={{ color: 'var(--color-text-primary)' }}>
-          Scan to Join
+          {title}
         </div>
+        {caption && (
+          <div className="text-sm font-ui mb-3" style={{ color: 'var(--color-text-secondary)' }}>{caption}</div>
+        )}
         <div className="flex justify-center mb-3">
           <div className="p-3 rounded-xl bg-white inline-block">
             <QRCodeSVG
@@ -30,8 +35,8 @@ export default function QRShare({ inline = false }) {
             />
           </div>
         </div>
-        <div className="text-sm font-ui mb-3" style={{ color: 'var(--color-text-secondary)' }}>
-          {url}
+        <div className="text-sm font-ui mb-3 break-all" style={{ color: 'var(--color-text-secondary)' }}>
+          {url.replace(/^https?:\/\//, '')}
         </div>
         <button onClick={handleCopy} className="btn btn-secondary" data-testid="copy-link-btn">
           {copied ? '✓ Copied!' : '📋 Copy Link'}

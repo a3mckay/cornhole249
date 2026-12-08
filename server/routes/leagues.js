@@ -4,6 +4,26 @@ const fs = require('fs');
 const multer = require('multer');
 const { randomBytes } = require('crypto');
 const router = express.Router();
+
+// ── League field visibility ──────────────────────────────────────────────────
+// League rows carry secrets that used to be returned to anyone (even signed
+// out) via GET /:slug: the private invite token, the instant-join short code,
+// and Stripe billing ids. Visibility now follows the viewer's role:
+//   owner/admin (or site admin) → everything
+//   member                      → + short_code (to show the Scan to Join QR)
+//   anyone else                 → neither
+const MANAGER_ONLY_FIELDS = ['invite_token', 'invite_token_expires_at', 'plan_override_reason', 'join_code'];
+function redactLeague(league, { role = null, isSiteAdmin = false } = {}) {
+  const isManager = isSiteAdmin || ['owner', 'admin'].includes(role);
+  const isMember = isManager || !!role;
+  const out = { ...league };
+  if (!isManager) {
+    for (const k of MANAGER_ONLY_FIELDS) delete out[k];
+    for (const k of Object.keys(out)) if (k.startsWith('stripe_')) delete out[k];
+  }
+  if (!isMember) delete out.short_code;
+  return out;
+}
 const { getDb, sql } = require('../db');
 const { requireAuth } = require('../middleware/auth');
 const { isPro, hasVenuePlan, leagueHasProAccess, isLeagueAtFreeCap, FREE_MEMBER_CAP } = require('../lib/plan');
@@ -109,7 +129,10 @@ router.get('/mine', requireAuth, async (req, res) => {
       JOIN league_memberships lm ON lm.league_id = l.id AND lm.user_id = ${req.session.userId}
       ORDER BY l.name
     `.execute(db);
-    res.json(rows.map(r => ({ ...r, pending_requests_count: parseInt(r.pending_requests_count) || 0 })));
+    res.json(rows.map(r => ({
+      ...redactLeague(r, { role: r.role, isSiteAdmin: !!req.session?.isAdmin }),
+      pending_requests_count: parseInt(r.pending_requests_count) || 0,
+    })));
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
@@ -130,11 +153,13 @@ router.get('/:slug', async (req, res) => {
 
     // Fetch an active join code if the requester is an owner/admin
     let joinCode = null;
+    let viewerRole = null;
     if (req.session?.userId) {
       const { rows: memberRows } = await sql`
         SELECT role FROM league_memberships
         WHERE league_id = ${league.id} AND user_id = ${req.session.userId}
       `.execute(db);
+      viewerRole = memberRows[0]?.role || null;
       if (memberRows[0] && ['owner', 'admin'].includes(memberRows[0].role)) {
         const { rows: codeRows } = await sql`
           SELECT code FROM join_codes
@@ -155,7 +180,13 @@ router.get('/:slug', async (req, res) => {
       userPendingRequest = reqRows.length > 0;
     }
 
-    res.json({ ...league, member_count: parseInt(league.member_count), join_code: joinCode, user_pending_request: userPendingRequest });
+    res.json({
+      ...redactLeague(league, { role: viewerRole, isSiteAdmin: !!req.session?.isAdmin }),
+      member_count: parseInt(league.member_count),
+      // join_code is only ever looked up for owners/admins (null otherwise).
+      join_code: joinCode,
+      user_pending_request: userPendingRequest,
+    });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }

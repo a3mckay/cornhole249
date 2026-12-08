@@ -4,7 +4,7 @@ import { statsApi } from '../api';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell } from 'recharts';
 import UpgradeModal from '../components/UpgradeModal';
 import { useLeague, useLeaguePath } from '../contexts/LeagueContext';
-import { sportFormats, formatLabel } from '../sports';
+import { sportFormats, formatLabel, getSport } from '../sports';
 
 const CURRENT_YEAR = new Date().getFullYear();
 
@@ -410,8 +410,8 @@ export default function Stats() {
             </div>
           )}
 
-          {/* 7. Weather Performance */}
-          {weatherPerformers.length > 0 && (
+          {/* 7. Weather Performance — outdoor sports only */}
+          {getSport(sport).outdoor !== false && weatherPerformers.length > 0 && (
             <div className="card">
               <h2 className="font-display text-2xl mb-4" style={{ color: 'var(--color-text-primary)' }}>
                 🌤️ Weather Performance

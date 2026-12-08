@@ -1,7 +1,11 @@
 const express = require('express');
 const router = express.Router();
 const { getDb, sql } = require('../db');
-const { DEFAULT_SPORT } = require('../lib/sports');
+const { DEFAULT_SPORT, getSport } = require('../lib/sports');
+// Weather only means something for outdoor sports. Indoor leagues (pool,
+// euchre) may still hold weather saved on games logged before that rule
+// existed — never show it.
+const isIndoorLeague = (req) => getSport(req.league?.sport || DEFAULT_SPORT).outdoor === false;
 // Per-sport ELO (WS-E): cornhole reads stay on users.elo_rating (byte-identical);
 // non-cornhole leagues resolve the rating from user_sport_ratings.
 const { eloExpr, eloJoin, applySportElo } = require('../lib/sportRatings');
@@ -175,6 +179,7 @@ router.get('/head-to-head', async (req, res) => {
 // json_extract(col, '$.field') → col::json->>'field' in Postgres
 router.get('/weather', async (req, res) => {
   try {
+    if (isIndoorLeague(req)) return res.json([]);
     const db = getDb();
     const { user_id } = req.query;
 
@@ -501,6 +506,7 @@ router.get('/elo-leaders', async (req, res) => {
 // json_extract → ::json->>'field'
 router.get('/weather-performers', async (req, res) => {
   try {
+    if (isIndoorLeague(req)) return res.json([]);
     const db = getDb();
     const { rows: condRows } = await sql`
       SELECT DISTINCT g.weather_json::json->>'condition' as condition
