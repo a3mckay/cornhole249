@@ -18,7 +18,7 @@ import { capture } from '../lib/analytics';
 export default function ShareButton({
   shareUrl,
   imageUrl,
-  title = 'Cornhole249',
+  title = 'Games249',
   text,
   variant = 'primary',
   className = '',

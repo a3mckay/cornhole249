@@ -3,11 +3,18 @@ import { usersApi, oddsApi } from '../api';
 import OddsBar from '../components/OddsBar';
 import UpgradeModal from '../components/UpgradeModal';
 import { useLeague } from '../contexts/LeagueContext';
+import { sportFormats, formatLabel } from '../sports';
 
 export default function Odds() {
-  const { leagueId } = useLeague();
+  const { leagueId, sport } = useLeague();
+  // Only the formats this sport plays (partners-only → 2v2, no toggle).
+  const formats = sportFormats(sport);
   const [players, setPlayers] = useState([]);
-  const [gameType, setGameType] = useState('1v1');
+  const [gameType, setGameType] = useState(formats[0]);
+  // The sport loads asynchronously — snap to a format it actually plays.
+  useEffect(() => {
+    if (!formats.includes(gameType)) { setGameType(formats[0]); setResult(null); }
+  }, [formats.join(',')]); // eslint-disable-line react-hooks/exhaustive-deps
   const [t1p1, setT1p1] = useState('');
   const [t1p2, setT1p2] = useState('');
   const [t2p1, setT2p1] = useState('');
@@ -102,16 +109,18 @@ export default function Odds() {
       </p>
 
       <div className="card">
-        {/* Type toggle */}
+        {/* Type toggle (only when the sport plays more than one format) */}
+        {formats.length > 1 && (
         <div className="flex rounded-full overflow-hidden border mb-5 w-fit" style={{ borderColor: 'var(--color-border)' }}>
-          {['1v1', '2v2'].map((t) => (
+          {formats.map((t) => (
             <button key={t} onClick={() => { setGameType(t); setResult(null); }}
               className="px-6 py-1.5 font-ui font-semibold text-sm transition-colors"
               style={{ background: gameType === t ? 'var(--color-primary)' : 'var(--color-surface)', color: gameType === t ? 'white' : 'var(--color-text-secondary)' }}>
-              {t}
+              {formatLabel(sport, t)}
             </button>
           ))}
         </div>
+        )}
 
         {/* Team 1 */}
         <div className="mb-4">

@@ -5,7 +5,8 @@ import { useStandings } from '../hooks/useStandings';
 import StandingsTable from '../components/StandingsTable';
 import ShareButton from '../components/ShareButton';
 import { standingsApi } from '../api';
-import { useLeague } from '../contexts/LeagueContext';
+import { useLeague, useLeaguePath } from '../contexts/LeagueContext';
+import { standingsViews, formatLabel } from '../sports';
 
 // Pool variant tabs (sport === 'pool' only).
 const POOL_VARIANT_TABS = [
@@ -21,14 +22,26 @@ const SEASONS = Array.from({ length: CURRENT_YEAR - 2023 }, (_, i) => CURRENT_YE
 const PLAYER_COLORS = ['#3A6B35','#D48B2D','#B94040','#6366F1','#EC4899','#14B8A6','#F59E0B','#8B5CF6','#06B6D4','#84CC16'];
 
 export default function Standings() {
-  const { sport } = useLeague();
+  const { sport, leagueName, slug } = useLeague();
+  const lp = useLeaguePath();
   const isPool = sport === 'pool';
+  // Views come from the sport's formats: ['1v1','2v2'] normally, or
+  // ['players','2v2'] for a partners-only sport (no singles games exist).
+  const views = standingsViews(sport);
   const [searchParams, setSearchParams] = useSearchParams();
-  const [type, setTypeState] = useState(searchParams.get('type') || '1v1');
+  const requestedType = searchParams.get('type');
+  const [type, setTypeState] = useState(views.includes(requestedType) ? requestedType : views[0]);
   const setType = (t) => {
     setTypeState(t);
     setSearchParams({ type: t });
   };
+  // The league's sport arrives asynchronously (it starts as the default until
+  // the league loads), so re-check the view once it's known — otherwise a
+  // partners-only league could sit on an empty '1v1' table.
+  const viewsKey = views.join(',');
+  useEffect(() => {
+    if (!views.includes(type)) setTypeState(views.includes(requestedType) ? requestedType : views[0]);
+  }, [viewsKey]); // eslint-disable-line react-hooks/exhaustive-deps
   // Pool variant filter. Cutthroat is its own format (no 1v1/2v2 toggle).
   const [variant, setVariant] = useState('all');
   const isCutthroatTab = isPool && variant === 'cutthroat';
@@ -51,14 +64,17 @@ export default function Standings() {
     if (isPool) { setHistoryData([]); return; }
     if (!data.length) return;
     // Guard: wait for data matching the current type
-    if (type === '1v1' && !data[0].user_id) return;
-    if (type === '2v2' && !data[0].players) return;
+    const individual = type !== '2v2'; // '1v1' or 'players'
+    if (individual && !data[0].user_id) return;
+    if (!individual && !data[0].players) return;
     setHistLoading(true);
 
-    if (type === '1v1') {
+    if (individual) {
       const userIds = data.slice(0, 8).map((r) => r.user_id);
+      // 'players' charts every game the person played (any partner/format).
+      const histParams = type === 'players' ? { season } : { season, type: '1v1' };
       Promise.all(
-        userIds.map((id) => standingsApi.history(id, { season, type: '1v1' }).then((h) => ({ id, history: h })))
+        userIds.map((id) => standingsApi.history(id, histParams).then((h) => ({ id, history: h })))
       ).then((results) => {
         const maxGames = Math.max(...results.map((r) => r.history.length), 0);
         const chartData = [];
@@ -110,10 +126,10 @@ export default function Standings() {
           Standings
         </h1>
         <ShareButton
-          imageUrl={`/og/standings.png?type=${type}&season=${season}`}
-          shareUrl={typeof window !== 'undefined' ? `${window.location.origin}/standings?type=${type}` : ''}
-          title={`Cornhole249 Standings — ${type.toUpperCase()} ${season}`}
-          text={`Live ${type.toUpperCase()} standings`}
+          imageUrl={`/og/standings.png?type=${type}&season=${season}&league=${encodeURIComponent(slug)}`}
+          shareUrl={typeof window !== 'undefined' ? `${window.location.origin}${lp('standings')}?type=${type}` : ''}
+          title={`${leagueName || 'Games249'} Standings — ${formatLabel(sport, type)} ${season}`}
+          text={`Live ${formatLabel(sport, type)} standings`}
           entityType="standings"
         />
       </div>
@@ -140,10 +156,10 @@ export default function Standings() {
 
       {/* Controls */}
       <div className="flex gap-3 flex-wrap mb-5 items-center">
-        {/* Type toggle (hidden for cutthroat — it's 1-winner-vs-2) */}
+        {/* View toggle (hidden for cutthroat — it's 1-winner-vs-2) */}
         {!isCutthroatTab && (
           <div className="flex rounded-full overflow-hidden border" style={{ borderColor: 'var(--color-border)' }}>
-            {['1v1', '2v2'].map((t) => (
+            {views.map((t) => (
               <button
                 key={t}
                 onClick={() => setType(t)}
@@ -157,7 +173,7 @@ export default function Standings() {
                   color: type === t ? 'white' : 'var(--color-text-secondary)',
                 }}
               >
-                {isPool ? (t === '1v1' ? 'Singles' : 'Doubles') : t}
+                {formatLabel(sport, t)}
               </button>
             ))}
           </div>

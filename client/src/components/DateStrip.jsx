@@ -90,7 +90,7 @@ export default function DateStrip({ gameDates = [], selectedDate, onSelect }) {
         let bg = 'transparent';
         let color = 'var(--color-text-secondary)';
         if (isSelected) { bg = 'var(--color-primary)'; color = 'white'; }
-        else if (isToday) { bg = 'rgba(58,107,53,0.10)'; color = '#3A6B35'; }
+        else if (isToday) { bg = 'color-mix(in srgb, var(--color-primary) 10%, transparent)'; color = '#3A6B35'; }
 
         return (
           <button

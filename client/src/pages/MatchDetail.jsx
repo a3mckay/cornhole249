@@ -82,7 +82,7 @@ export default function MatchDetail() {
       <div className="flex items-center gap-2 mb-4">
         <h1 className="font-display text-3xl" style={{ color: 'var(--color-text-primary)' }}>{match.format_label || `First to ${match.target_wins}`}</h1>
         {variantLabel(match.game_variant) && (
-          <span className="px-2 py-0.5 rounded-full text-xs font-ui font-bold" style={{ background: 'rgba(31,92,61,0.12)', color: 'var(--color-primary)' }}>{variantLabel(match.game_variant)}</span>
+          <span className="px-2 py-0.5 rounded-full text-xs font-ui font-bold" style={{ background: 'color-mix(in srgb, var(--color-primary) 12%, transparent)', color: 'var(--color-primary)' }}>{variantLabel(match.game_variant)}</span>
         )}
         <span className="px-2 py-0.5 rounded-full text-xs font-ui font-bold" style={{ background: isOpen ? '#FEF3C7' : '#DCFCE7', color: isOpen ? '#92400E' : '#166534' }}>
           {isOpen ? 'In progress' : 'Complete'}
@@ -109,7 +109,7 @@ export default function MatchDetail() {
             {[{ s: 1, players: match.side1_players, accent: 'var(--color-primary)' }, { s: 2, players: match.side2_players, accent: 'var(--color-secondary)' }].map(({ s, players }) => (
               <button key={s} type="button" onClick={() => setWinnerSide(s)}
                 className="flex-1 p-3 rounded-2xl border-2 text-center transition-all font-display"
-                style={{ borderColor: winnerSide === s ? 'var(--color-primary)' : 'var(--color-border)', background: winnerSide === s ? 'rgba(31,92,61,0.10)' : 'var(--color-surface)', color: 'var(--color-text-primary)' }}>
+                style={{ borderColor: winnerSide === s ? 'var(--color-primary)' : 'var(--color-border)', background: winnerSide === s ? 'color-mix(in srgb, var(--color-primary) 10%, transparent)' : 'var(--color-surface)', color: 'var(--color-text-primary)' }}>
                 {winnerSide === s && <span className="mr-1">🏆</span>}{sideName(players)}
               </button>
             ))}

@@ -4,6 +4,7 @@ import { statsApi } from '../api';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell } from 'recharts';
 import UpgradeModal from '../components/UpgradeModal';
 import { useLeague, useLeaguePath } from '../contexts/LeagueContext';
+import { sportFormats, formatLabel } from '../sports';
 
 const CURRENT_YEAR = new Date().getFullYear();
 
@@ -28,8 +29,12 @@ function getWeatherEmoji(condition) {
 }
 
 export default function Stats() {
-  const { leagueId } = useLeague();
+  const { leagueId, sport } = useLeague();
   const lp = useLeaguePath();
+  // Format toggles follow the sport: a partners-only sport has one format, so
+  // its All/1v1/2v2 filter and the rivalries toggle disappear.
+  const formats = sportFormats(sport);
+  const multiFormat = formats.length > 1;
   const [showUpgrade, setShowUpgrade] = useState(false);
   const [seasonMode, setSeasonMode] = useState('current'); // 'current' | 'alltime'
   const [gameType, setGameType] = useState('all'); // 'all' | '1v1' | '2v2' — filters Rankings + Streaks
@@ -41,7 +46,12 @@ export default function Stats() {
   const [eloLeaders, setEloLeaders] = useState([]);
   const [weatherPerformers, setWeatherPerformers] = useState([]);
   const [rivals, setRivals] = useState([]);
-  const [rivalsType, setRivalsType] = useState('1v1');
+  const [rivalsType, setRivalsType] = useState(formats[0]);
+  // The sport loads asynchronously — snap the toggles back to a valid format.
+  useEffect(() => {
+    if (!formats.includes(rivalsType)) setRivalsType(formats[0]);
+    if (gameType !== 'all' && !formats.includes(gameType)) setGameType('all');
+  }, [formats.join(',')]); // eslint-disable-line react-hooks/exhaustive-deps
   const [loading, setLoading] = useState(true);
   const [proGated, setProGated] = useState(false);
 
@@ -137,11 +147,11 @@ export default function Stats() {
             </button>
           ))}
         </div>
+        {multiFormat && (
         <div className="flex rounded-full overflow-hidden border" style={{ borderColor: 'var(--color-border)' }}>
           {[
             { key: 'all', label: 'All' },
-            { key: '1v1', label: '1v1' },
-            { key: '2v2', label: '2v2' },
+            ...formats.map((f) => ({ key: f, label: formatLabel(sport, f) })),
           ].map(({ key, label }) => (
             <button
               key={key}
@@ -156,10 +166,11 @@ export default function Stats() {
             </button>
           ))}
         </div>
+        )}
       </div>
       {gameType !== 'all' && (
         <p className="font-ui text-xs -mt-4 mb-6" style={{ color: 'var(--color-text-secondary)' }}>
-          Showing {gameType} only — applies to Player Rankings & Streaks.
+          Showing {formatLabel(sport, gameType)} only — applies to Player Rankings & Streaks.
         </p>
       )}
 
@@ -440,8 +451,9 @@ export default function Stats() {
               <h2 className="font-display text-2xl" style={{ color: 'var(--color-text-primary)' }}>
                 ⚔️ Top Rivalries
               </h2>
+              {multiFormat && (
               <div className="flex rounded-full overflow-hidden border" style={{ borderColor: 'var(--color-border)' }}>
-                {['1v1', '2v2'].map((t) => (
+                {formats.map((t) => (
                   <button
                     key={t}
                     onClick={() => setRivalsType(t)}
@@ -451,10 +463,11 @@ export default function Stats() {
                       color: rivalsType === t ? '#fff' : 'var(--color-text-secondary)',
                     }}
                   >
-                    {t}
+                    {formatLabel(sport, t)}
                   </button>
                 ))}
               </div>
+              )}
             </div>
             <div className="flex flex-col gap-4">
               {rivals.slice(0, 5).map((r, i) => {

@@ -2,16 +2,22 @@ const express = require('express');
 const router = express.Router();
 const { getDb, sql } = require('../db');
 const { requireAuth } = require('../middleware/auth');
+const { DEFAULT_SPORT } = require('../lib/sports');
+// Per-sport Elo: users.elo_rating is the cornhole mirror, so other sports read
+// user_sport_ratings. For cornhole these emit the original `u.elo_rating`.
+const { eloExpr, eloJoin, applySportElo } = require('../lib/sportRatings');
 
 // GET /api/users
 router.get('/', async (req, res) => {
   try {
     const db = getDb();
+    const leagueSport = req.league?.sport || DEFAULT_SPORT;
     const { rows } = await sql`
-      SELECT u.id, u.display_name, u.nickname, u.avatar_url, u.is_admin, u.elo_rating, u.handedness,
-             (u.pin IS NOT NULL)::int as has_pin, lm.frozen_at
+      SELECT u.id, u.display_name, u.nickname, u.avatar_url, u.is_admin, ${eloExpr(leagueSport)} AS elo_rating, u.handedness,
+             CASE WHEN u.pin IS NOT NULL THEN 1 ELSE 0 END as has_pin, lm.frozen_at
       FROM users u
       JOIN league_memberships lm ON lm.user_id = u.id AND lm.league_id = ${req.leagueId}
+      ${eloJoin(leagueSport)}
       ORDER BY u.display_name
     `.execute(db);
     res.json(rows);
@@ -32,6 +38,9 @@ router.get('/:id', async (req, res) => {
       .where('id', '=', userId)
       .executeTakeFirst();
     if (!user) return res.status(404).json({ error: 'User not found' });
+    // In a non-cornhole league the profile shows that sport's rating (it used to
+    // show the cornhole mirror on every league's profile). No-op for cornhole.
+    await applySportElo(db, req, [user]);
 
     // Scope to the active league so the profile matches that league's Stats page —
     // but only on the league-scoped /api/l/:slug/users/:id path. The legacy global

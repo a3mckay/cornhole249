@@ -14,6 +14,7 @@ const router = express.Router();
 const { getDb } = require('../db');
 const { requireAuth } = require('../middleware/auth');
 const { matchProgress, parseIds } = require('../lib/matches');
+const { DEFAULT_SPORT, getSport, hasFormat } = require('../lib/sports');
 
 /** Hydrate a list of user ids into display fields, preserving order. */
 async function hydrateUsers(db, ids) {
@@ -33,8 +34,15 @@ router.post('/', requireAuth, async (req, res) => {
     const db = getDb();
     const { game_type, game_variant = null, side1, side2, target_wins, format_label = null, venue_id = null, season } = req.body;
 
-    if (!['1v1', '2v2'].includes(game_type)) {
-      return res.status(400).json({ error: 'game_type must be 1v1 or 2v2' });
+    // Series are 1v1 or 2v2, limited to the formats this league's sport plays
+    // (a partners-only sport has no 1v1).
+    const leagueSport = req.league?.sport || DEFAULT_SPORT;
+    if (!['1v1', '2v2'].includes(game_type) || !hasFormat(leagueSport, game_type)) {
+      return res.status(400).json({ error: `game_type must be one of: ${['1v1', '2v2'].filter((f) => hasFormat(leagueSport, f)).join(', ')}` });
+    }
+    const sportVariants = getSport(leagueSport).variants;
+    if (game_variant && (!sportVariants || !sportVariants.includes(game_variant))) {
+      return res.status(400).json({ error: 'Invalid game_variant' });
     }
     if (!Array.isArray(side1) || !Array.isArray(side2)) {
       return res.status(400).json({ error: 'side1 and side2 must be arrays of user ids' });

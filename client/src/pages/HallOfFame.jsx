@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { standingsApi, achievementsApi, usersApi } from '../api';
-import { useLeaguePath } from '../contexts/LeagueContext';
+import { useLeaguePath, useLeague } from '../contexts/LeagueContext';
+import { standingsViews, formatLabel } from '../sports';
 
 function AchievementModal({ leader, onClose }) {
   if (!leader) return null;
@@ -91,6 +92,13 @@ const SEASONS = Array.from({ length: CURRENT_YEAR - 2023 }, (_, i) => CURRENT_YE
 
 export default function HallOfFame() {
   const lp = useLeaguePath();
+  const { sport, leagueName } = useLeague();
+  // Individual board: 1v1 standings normally, or the 'players' view (every
+  // game, any partner) for a partners-only sport that has no 1v1 games.
+  const individualView = standingsViews(sport)[0];
+  const individualApi = individualView === 'players' ? standingsApi.players : standingsApi.oneVone;
+  const individualLabel = formatLabel(sport, individualView);
+  const pairLabel = formatLabel(sport, '2v2');
   const [champs, setChamps] = useState({});
   const [goats1v1, setGoats1v1] = useState({ wins: null, winPct: null, gp: null });
   const [goats2v2, setGoats2v2] = useState({ wins: null, winPct: null, gp: null });
@@ -103,7 +111,7 @@ export default function HallOfFame() {
       const [users, ...seasonData] = await Promise.all([
         usersApi.list(),
         ...SEASONS.flatMap((year) => [
-          standingsApi.oneVone({ season: year }),
+          individualApi({ season: year }),
           standingsApi.twoVtwo({ season: year }),
         ]),
       ]);
@@ -121,7 +129,7 @@ export default function HallOfFame() {
       setChamps(champMap);
 
       // GOAT 1v1
-      const all1v1 = await standingsApi.oneVone({});
+      const all1v1 = await individualApi({});
       const topTied = (arr, key) => {
         if (!arr.length) return [];
         const best = arr[0][key];
@@ -162,14 +170,14 @@ export default function HallOfFame() {
     }
 
     load().catch(console.error).finally(() => setLoading(false));
-  }, []);
+  }, [individualView]); // re-load once the league's sport is known
 
   if (loading) return <div className="text-center py-20 font-ui" style={{ color: 'var(--color-text-secondary)' }}>Loading...</div>;
 
   const TeamChamp = ({ team }) => {
     if (!team) return <div className="text-sm font-ui" style={{ color: 'var(--color-text-secondary)' }}>No data</div>;
     const sortedIds = [...team.players].sort((a, b) => a.user_id - b.user_id).map((p) => p.user_id);
-    const teamPath = `/teams/${sortedIds[0]}/${sortedIds[1]}`;
+    const teamPath = lp(`teams/${sortedIds[0]}/${sortedIds[1]}`);
     return (
       <Link to={teamPath} className="flex items-center gap-2 hover:opacity-80">
         <div className="flex -space-x-2">
@@ -184,7 +192,7 @@ export default function HallOfFame() {
             {team.players.map((p) => p.display_name).join(' & ')}
           </div>
           <div className="text-xs font-ui" style={{ color: 'var(--color-text-secondary)' }}>
-            {team.wins}W–{team.losses}L · {team.win_pct}% · 2v2
+            {team.wins}W–{team.losses}L · {team.win_pct}% · {pairLabel}
           </div>
         </div>
         <span className="ml-auto text-2xl">👑</span>
@@ -239,13 +247,13 @@ export default function HallOfFame() {
       {/* Header */}
       <div
         className="relative rounded-[20px] overflow-hidden mb-8 py-10 px-6 text-center"
-        style={{ background: 'linear-gradient(135deg, #4A3728 0%, #D48B2D 100%)', boxShadow: '4px 4px 0px var(--color-border)' }}
+        style={{ background: 'linear-gradient(135deg, var(--color-navbar) 0%, var(--color-secondary) 100%)', boxShadow: '4px 4px 0px var(--color-border)' }}
       >
         <div className="text-6xl mb-2">🏆</div>
         <h1 className="font-display text-5xl text-white" style={{ textShadow: '2px 2px 0px rgba(0,0,0,0.3)' }}>
           Hall of Fame
         </h1>
-        <p className="font-ui text-white/80 mt-2">The legends of Cornhole249</p>
+        <p className="font-ui text-white/80 mt-2">The legends of {leagueName || 'the league'}</p>
       </div>
 
       {/* Season Champions */}
@@ -262,7 +270,7 @@ export default function HallOfFame() {
 
               {/* 1v1 */}
               <div className="mb-3">
-                <div className="text-xs font-ui font-semibold uppercase tracking-wide mb-1.5 opacity-60" style={{ color: 'var(--color-text-secondary)' }}>1v1</div>
+                <div className="text-xs font-ui font-semibold uppercase tracking-wide mb-1.5 opacity-60" style={{ color: 'var(--color-text-secondary)' }}>{individualLabel}</div>
                 {champs[year]?.['1v1'] ? (
                   <Link to={lp(`players/${champs[year]['1v1'].user_id}`)} className="flex items-center gap-3 hover:opacity-80">
                     <img src={champs[year]['1v1'].avatar_url} alt={champs[year]['1v1'].display_name} className="w-10 h-10 rounded-full border-2"
@@ -286,7 +294,7 @@ export default function HallOfFame() {
 
               {/* 2v2 */}
               <div>
-                <div className="text-xs font-ui font-semibold uppercase tracking-wide mb-1.5 opacity-60" style={{ color: 'var(--color-text-secondary)' }}>2v2</div>
+                <div className="text-xs font-ui font-semibold uppercase tracking-wide mb-1.5 opacity-60" style={{ color: 'var(--color-text-secondary)' }}>{pairLabel}</div>
                 <TeamChamp team={champs[year]?.['2v2']} />
               </div>
             </div>
@@ -302,7 +310,7 @@ export default function HallOfFame() {
 
         {/* 1v1 */}
         <div className="mb-2">
-          <div className="text-sm font-ui font-bold uppercase tracking-wide mb-3" style={{ color: 'var(--color-primary)' }}>1v1</div>
+          <div className="text-sm font-ui font-bold uppercase tracking-wide mb-3" style={{ color: 'var(--color-primary)' }}>{individualLabel}</div>
           <div className="grid sm:grid-cols-3 gap-4">
             <GoatCard label="Most Wins" icon="🏆" data={goats1v1.wins} stat="wins" format={(v) => `${v} wins`} />
             <GoatCard label="Best Win%" icon="📈" data={goats1v1.winPct} stat="win_pct" format={(v) => `${v}%`} note="(min 10 games)" />
@@ -314,7 +322,7 @@ export default function HallOfFame() {
 
         {/* 2v2 */}
         <div>
-          <div className="text-sm font-ui font-bold uppercase tracking-wide mb-3" style={{ color: 'var(--color-secondary)' }}>2v2</div>
+          <div className="text-sm font-ui font-bold uppercase tracking-wide mb-3" style={{ color: 'var(--color-secondary)' }}>{pairLabel}</div>
           <div className="grid sm:grid-cols-3 gap-4">
             <GoatCard label="Most Wins" icon="🏆" data={goats2v2.wins} stat="wins" format={(v) => `${v} wins`} is2v2 />
             <GoatCard label="Best Win%" icon="📈" data={goats2v2.winPct} stat="win_pct" format={(v) => `${v}%`} note="(min 5 games)" is2v2 />

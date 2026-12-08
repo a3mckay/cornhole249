@@ -1,5 +1,9 @@
 const { getDb, sql } = require('../db');
+const { getSport, DEFAULT_SPORT } = require('./sports');
 
+// Each definition may declare `appliesTo(sportConfig)`. Achievements that can't
+// happen in a sport are neither awarded nor listed there (no rain at an indoor
+// pool table). Omitted → applies to every sport.
 const ACHIEVEMENT_DEFS = [
   { key: 'first_blood',    label: 'First Blood',    description: 'First game ever recorded in the league', icon: '🩸' },
   { key: 'win_streak_3',  label: 'On Fire',         description: 'Won 3 games in a row',                  icon: '🔥' },
@@ -7,13 +11,27 @@ const ACHIEVEMENT_DEFS = [
   { key: 'win_streak_10', label: 'Unstoppable',      description: 'Won 10 games in a row',                 icon: '👑' },
   { key: 'century',       label: 'Century',          description: 'Played 100 games',                      icon: '💯' },
   { key: 'giant_slayer',  label: 'Giant Slayer',     description: 'Beat a player with 70%+ win rate when you had under 40%', icon: '🗡️' },
-  { key: 'shutout',       label: 'Shutout',          description: 'Won a game where the opponent scored 0', icon: '🦾' },
+  // Score-based sports only (pool earns it in race games, e.g. a 7–0 race).
+  { key: 'shutout',       label: 'Shutout',          description: 'Won a game where the opponent scored 0', icon: '🦾',
+    appliesTo: (sport) => ['points', 'racks'].includes(sport.scoreModel) },
   { key: 'comeback_kid',  label: 'Comeback Kid',     description: 'Won a game after trailing by 10+ points', icon: '💪' },
-  { key: 'rain_warrior',  label: 'Rain Warrior',     description: '3+ wins in rainy conditions',            icon: '🌧️' },
+  { key: 'rain_warrior',  label: 'Rain Warrior',     description: '3+ wins in rainy conditions',            icon: '🌧️',
+    appliesTo: (sport) => sport.outdoor !== false },
   { key: 'home_turf',     label: 'Home Turf',        description: '10+ wins at the same venue',             icon: '🏠' },
   { key: 'trash_talker',  label: 'Trash Talker',     description: 'Posted 25+ comments',                    icon: '💬' },
   { key: 'hype_machine',  label: 'Hype Machine',     description: 'Received 50+ comments on your games',   icon: '📣' },
 ];
+
+/**
+ * The achievement definitions that apply in a sport, as plain JSON-safe objects
+ * (the `appliesTo` predicate is stripped).
+ */
+function achievementsForSport(sportKey) {
+  const sport = getSport(sportKey || DEFAULT_SPORT);
+  return ACHIEVEMENT_DEFS
+    .filter((d) => !d.appliesTo || d.appliesTo(sport))
+    .map(({ appliesTo, ...def }) => def); // eslint-disable-line no-unused-vars
+}
 
 /**
  * Award an achievement. Returns true if newly inserted, false if already had it.
@@ -58,6 +76,11 @@ async function evaluateAchievements(gameId) {
 
   const leagueId = game.league_id || 1;
 
+  // Only award what can happen in this league's sport.
+  const { rows: sportRows } = await sql`SELECT sport FROM leagues WHERE id = ${leagueId}`.execute(db);
+  const applicable = new Set(achievementsForSport(sportRows[0]?.sport).map((d) => d.key));
+  const awardIfApplicable = (userId, key, lid) => (applicable.has(key) ? awardAchievement(userId, key, lid) : false);
+
   const { rows: participants } = await sql`
     SELECT gp.*, u.elo_rating FROM game_participants gp
     JOIN users u ON gp.user_id = u.id
@@ -71,7 +94,7 @@ async function evaluateAchievements(gameId) {
     const { rows: totalRows } = await sql`SELECT COUNT(*) as c FROM games WHERE league_id = ${leagueId}`.execute(db);
     const totalGames = parseInt(totalRows[0].c);
     if (totalGames === 1) {
-      if (await awardAchievement(userId, 'first_blood', leagueId)) awarded.push({ userId, key: 'first_blood' });
+      if (await awardIfApplicable(userId, 'first_blood', leagueId)) awarded.push({ userId, key: 'first_blood' });
     }
 
     // century: 100 games played in this league
@@ -82,7 +105,7 @@ async function evaluateAchievements(gameId) {
     `.execute(db);
     const gp = parseInt(gpRows[0].c);
     if (gp >= 100) {
-      if (await awardAchievement(userId, 'century', leagueId)) awarded.push({ userId, key: 'century' });
+      if (await awardIfApplicable(userId, 'century', leagueId)) awarded.push({ userId, key: 'century' });
     }
 
     if (p.is_winner) {
@@ -101,17 +124,20 @@ async function evaluateAchievements(gameId) {
         else break;
       }
 
-      if (streak >= 10) { if (await awardAchievement(userId, 'win_streak_10', leagueId)) awarded.push({ userId, key: 'win_streak_10' }); }
-      if (streak >= 5)  { if (await awardAchievement(userId, 'win_streak_5',  leagueId)) awarded.push({ userId, key: 'win_streak_5' }); }
-      if (streak >= 3)  { if (await awardAchievement(userId, 'win_streak_3',  leagueId)) awarded.push({ userId, key: 'win_streak_3' }); }
+      if (streak >= 10) { if (await awardIfApplicable(userId, 'win_streak_10', leagueId)) awarded.push({ userId, key: 'win_streak_10' }); }
+      if (streak >= 5)  { if (await awardIfApplicable(userId, 'win_streak_5',  leagueId)) awarded.push({ userId, key: 'win_streak_5' }); }
+      if (streak >= 3)  { if (await awardIfApplicable(userId, 'win_streak_3',  leagueId)) awarded.push({ userId, key: 'win_streak_3' }); }
 
-      // shutout: opponent scored 0
+      // shutout: opponent scored 0 in a game that was actually scored. Win/loss
+      // games are stored 1–0 (pool 8-ball without a race) and cutthroat as 1
+      // vs 0s — neither is a real shutout, so require a real winning score.
       const opponentTeam = p.team === 1 ? 2 : 1;
       const { rows: oppRows } = await sql`
         SELECT SUM(score) as total FROM game_participants WHERE game_id = ${gameId} AND team = ${opponentTeam}
       `.execute(db);
-      if (oppRows[0] && parseInt(oppRows[0].total) === 0) {
-        if (await awardAchievement(userId, 'shutout', leagueId)) awarded.push({ userId, key: 'shutout' });
+      const realScore = game.game_type !== 'cutthroat' && (p.score || 0) > 1;
+      if (realScore && oppRows[0] && parseInt(oppRows[0].total) === 0) {
+        if (await awardIfApplicable(userId, 'shutout', leagueId)) awarded.push({ userId, key: 'shutout' });
       }
 
       // giant_slayer: beat a 70%+ win-rate player when you're under 40%
@@ -121,7 +147,7 @@ async function evaluateAchievements(gameId) {
         for (const opp of opponentParticipants) {
           const oppStats = await getUserWinRate(opp.user_id, leagueId, db);
           if (oppStats.rate > 0.7 && oppStats.gp >= 5) {
-            if (await awardAchievement(userId, 'giant_slayer', leagueId)) awarded.push({ userId, key: 'giant_slayer' });
+            if (await awardIfApplicable(userId, 'giant_slayer', leagueId)) awarded.push({ userId, key: 'giant_slayer' });
             break;
           }
         }
@@ -141,7 +167,7 @@ async function evaluateAchievements(gameId) {
               OR g.weather_json LIKE '%"condition":"Heavy Rain%')
           `.execute(db);
           if (parseInt(rainRows[0].c) >= 3) {
-            if (await awardAchievement(userId, 'rain_warrior', leagueId)) awarded.push({ userId, key: 'rain_warrior' });
+            if (await awardIfApplicable(userId, 'rain_warrior', leagueId)) awarded.push({ userId, key: 'rain_warrior' });
           }
         }
       }
@@ -155,7 +181,7 @@ async function evaluateAchievements(gameId) {
           AND g.venue_id = ${game.venue_id} AND g.league_id = ${leagueId}
         `.execute(db);
         if (parseInt(venueRows[0].c) >= 10) {
-          if (await awardAchievement(userId, 'home_turf', leagueId)) awarded.push({ userId, key: 'home_turf' });
+          if (await awardIfApplicable(userId, 'home_turf', leagueId)) awarded.push({ userId, key: 'home_turf' });
         }
       }
     }
@@ -165,7 +191,7 @@ async function evaluateAchievements(gameId) {
       SELECT COUNT(*) as c FROM comments WHERE user_id = ${userId} AND league_id = ${leagueId}
     `.execute(db);
     if (parseInt(commentRows[0].c) >= 25) {
-      if (await awardAchievement(userId, 'trash_talker', leagueId)) awarded.push({ userId, key: 'trash_talker' });
+      if (await awardIfApplicable(userId, 'trash_talker', leagueId)) awarded.push({ userId, key: 'trash_talker' });
     }
 
     // hype_machine: received 50+ comments on own games in this league
@@ -175,7 +201,7 @@ async function evaluateAchievements(gameId) {
       WHERE gp.user_id = ${userId} AND c.league_id = ${leagueId}
     `.execute(db);
     if (parseInt(hypeRows[0].c) >= 50) {
-      if (await awardAchievement(userId, 'hype_machine', leagueId)) awarded.push({ userId, key: 'hype_machine' });
+      if (await awardIfApplicable(userId, 'hype_machine', leagueId)) awarded.push({ userId, key: 'hype_machine' });
     }
   }
 
@@ -194,4 +220,4 @@ async function getUserWinRate(userId, leagueId, db) {
   return { gp, wins, rate: gp > 0 ? wins / gp : 0 };
 }
 
-module.exports = { ACHIEVEMENT_DEFS, evaluateAchievements, awardAchievement, hasAchievement };
+module.exports = { ACHIEVEMENT_DEFS, achievementsForSport, evaluateAchievements, awardAchievement, hasAchievement };

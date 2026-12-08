@@ -1,10 +1,13 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
+import { useLeaguePath } from '../contexts/LeagueContext';
 
 export default function TeamCard({ team }) {
   const { players, gp, wins, losses, win_pct } = team;
   const [p1, p2] = [...(players || [])].sort((a, b) => a.user_id - b.user_id);
-  const teamPath = p1 && p2 ? `/teams/${p1.user_id}/${p2.user_id}` : '#';
+  const lp = useLeaguePath();
+  // League-scoped (a bare /teams/… path bounced non-cornhole leagues back to Cornhole249).
+  const teamPath = p1 && p2 ? lp(`teams/${p1.user_id}/${p2.user_id}`) : '#';
 
   return (
     <Link to={teamPath}>

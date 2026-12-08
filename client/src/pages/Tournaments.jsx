@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { tournamentsApi, usersApi } from '../api';
 import { useAuth } from '../hooks/useAuth';
-import { useLeague } from '../contexts/LeagueContext';
+import { useLeague, useLeaguePath } from '../contexts/LeagueContext';
+import { sportFormats, formatLabel } from '../sports';
 import { capture } from '../lib/analytics';
 import BracketView from '../components/BracketView';
 import ShareButton from '../components/ShareButton';
@@ -55,6 +56,8 @@ function PlayerAvatars({ players, size = 14 }) {
 }
 
 function TournamentChampionModal({ tournament, onClose }) {
+  const { leagueName, sport } = useLeague();
+  const lp = useLeaguePath();
   const result = extractFinalResult(tournament);
   if (!result) return null;
 
@@ -82,7 +85,7 @@ function TournamentChampionModal({ tournament, onClose }) {
           <div style={{ fontSize: 64, lineHeight: 1 }}>🏆</div>
           <div className="font-display text-white text-xl mt-3 leading-tight">{tournament.name}</div>
           <div className="font-ui text-sm mt-1" style={{ color: 'rgba(255,255,255,0.7)' }}>
-            {tournament.game_type} · {tournament.format === 'single_elim' ? 'Single Elimination' : 'Double Elimination'}
+            {formatLabel(sport, tournament.game_type)} · {tournament.format === 'single_elim' ? 'Single Elimination' : 'Double Elimination'}
           </div>
         </div>
 
@@ -118,9 +121,9 @@ function TournamentChampionModal({ tournament, onClose }) {
         <div className="px-6 pb-6 flex flex-col gap-2 mt-2">
           <ShareButton
             imageUrl={`/og/tournament/${tournament.id}.png`}
-            shareUrl={typeof window !== 'undefined' ? `${window.location.origin}/tournaments?id=${tournament.id}` : ''}
+            shareUrl={typeof window !== 'undefined' ? `${window.location.origin}${lp('tournaments')}?id=${tournament.id}` : ''}
             title={`${championNames} wins ${tournament.name}!`}
-            text={`${tournament.game_type} tournament champion — Cornhole249`}
+            text={`${formatLabel(sport, tournament.game_type)} tournament champion — ${leagueName || 'Games249'}`}
             entityType="tournament_champion"
           />
           <button onClick={onClose} className="btn btn-ghost text-sm">
@@ -140,7 +143,10 @@ const STATUS_COLORS = {
 
 export default function Tournaments() {
   const { user } = useAuth();
-  const { plan, leagueId } = useLeague();
+  const { plan, leagueId, sport, leagueName } = useLeague();
+  const lp = useLeaguePath();
+  // Only the formats this sport plays (partners-only → 2v2).
+  const formats = sportFormats(sport);
   const [tournaments, setTournaments] = useState([]);
   const [selected, setSelected] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -150,11 +156,15 @@ export default function Tournaments() {
 
   // Create form state
   const [form, setForm] = useState({
-    name: '', format: 'single_elim', game_type: '1v1',
-    season: 2025, seeding: 'balanced',
+    name: '', format: 'single_elim', game_type: formats[0],
+    season: new Date().getFullYear(), seeding: 'balanced',
     selectedPlayers: [],
     manualOrder: [], // ordered list of player ids for manual seeding
   });
+  // The sport loads asynchronously — keep the chosen format one it plays.
+  useEffect(() => {
+    if (!formats.includes(form.game_type)) setForm((f) => ({ ...f, game_type: formats[0] }));
+  }, [formats.join(',')]); // eslint-disable-line react-hooks/exhaustive-deps
   const [creating, setCreating] = useState(false);
   const [showChampionModal, setShowChampionModal] = useState(false);
 
@@ -278,8 +288,7 @@ export default function Tournaments() {
               <select value={form.game_type} onChange={(e) => setForm((f) => ({ ...f, game_type: e.target.value }))}
                 className="w-full px-3 py-2 rounded-xl border font-ui text-sm"
                 style={{ background: 'var(--color-surface)', borderColor: 'var(--color-border)', color: 'var(--color-text-primary)' }}>
-                <option value="1v1">1v1</option>
-                <option value="2v2">2v2</option>
+                {formats.map((f) => <option key={f} value={f}>{formatLabel(sport, f)}</option>)}
               </select>
             </div>
             <div>
@@ -368,7 +377,7 @@ export default function Tournaments() {
                   </span>
                 </div>
                 <div className="flex gap-3 text-sm font-ui" style={{ color: 'var(--color-text-secondary)' }}>
-                  <span>{t.game_type}</span>
+                  <span>{formatLabel(sport, t.game_type)}</span>
                   <span>·</span>
                   <span>{t.format === 'single_elim' ? 'Single Elim' : 'Double Elim'}</span>
                   <span>·</span>
@@ -396,7 +405,7 @@ export default function Tournaments() {
             <div>
               <h2 className="font-display text-3xl" style={{ color: 'var(--color-text-primary)' }}>{selected.name}</h2>
               <div className="text-sm font-ui mt-1" style={{ color: 'var(--color-text-secondary)' }}>
-                {selected.game_type} · {selected.format === 'single_elim' ? 'Single Elimination' : 'Double Elimination'} · Season {selected.season}
+                {formatLabel(sport, selected.game_type)} · {selected.format === 'single_elim' ? 'Single Elimination' : 'Double Elimination'} · Season {selected.season}
               </div>
             </div>
             <div className="flex items-center gap-3">
@@ -410,9 +419,9 @@ export default function Tournaments() {
               })()}
               <ShareButton
                 imageUrl={`/og/tournament/${selected.id}.png`}
-                shareUrl={typeof window !== 'undefined' ? `${window.location.origin}/tournaments?id=${selected.id}` : ''}
-                title={`${selected.name} — Cornhole249`}
-                text={`${selected.game_type} tournament`}
+                shareUrl={typeof window !== 'undefined' ? `${window.location.origin}${lp('tournaments')}?id=${selected.id}` : ''}
+                title={`${selected.name} — ${leagueName || 'Games249'}`}
+                text={`${formatLabel(sport, selected.game_type)} tournament`}
                 entityType="tournament"
               />
             </div>

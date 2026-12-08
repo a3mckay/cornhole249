@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { leaguesApi } from '../api';
 import { useAuth } from '../hooks/useAuth';
-import { SPORTS, DEFAULT_SPORT } from '../sports';
+import { SPORTS, DEFAULT_SPORT, getSport } from '../sports';
 
 export default function CreateLeague() {
   const { user, refreshUser } = useAuth();
@@ -163,9 +163,9 @@ export default function CreateLeague() {
             </div>
           </div>
 
-          {/* Rules — cornhole-specific (Hamilton/ACA). Other sports configure
-              their scoring per-game (e.g. pool variants), so this is hidden. */}
-          {sport === 'cornhole' && (
+          {/* Rules — cornhole-specific (Hamilton/ACA). Shown only for sports with
+              the scoringRules capability; others score per-game (pool variants). */}
+          {getSport(sport).scoringRules && (
             <div>
               <label className="block text-sm font-ui font-semibold mb-2" style={{ color: 'var(--color-text-primary)' }}>
                 Scoring Rules

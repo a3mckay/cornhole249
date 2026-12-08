@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { usersApi, matchesApi } from '../api';
 import { useLeague, useLeaguePath } from '../contexts/LeagueContext';
 import { capture } from '../lib/analytics';
+import { sportFormats } from '../sports';
 
 // Start a match/series (ROADMAP WS-G): a best-of-# series between two FIXED
 // sides — first to a target number of game wins. Sport-agnostic.
@@ -44,7 +45,11 @@ export default function MatchNew() {
   const isPool = sport === 'pool';
 
   const [players, setPlayers] = useState(() => usersApi.peek() || []); // cached roster → instant names
-  const [doubles, setDoubles] = useState(false);
+  const [doublesPick, setDoubles] = useState(false);
+  // A sport that plays only one format (e.g. partners-only) has no choice to
+  // make — the picker hides and the format is fixed.
+  const formats = sportFormats(sport);
+  const doubles = !formats.includes('1v1') ? true : (!formats.includes('2v2') ? false : doublesPick);
   const [variant, setVariant] = useState('eight_ball');
   const [s1p1, setS1p1] = useState('');
   const [s1p2, setS1p2] = useState('');
@@ -91,7 +96,7 @@ export default function MatchNew() {
       className="flex-1 min-w-[80px] p-3 rounded-2xl border-2 text-center transition-all"
       style={{
         borderColor: active ? 'var(--color-primary)' : 'var(--color-border)',
-        background: active ? 'rgba(31,92,61,0.10)' : 'var(--color-surface)',
+        background: active ? 'color-mix(in srgb, var(--color-primary) 10%, transparent)' : 'var(--color-surface)',
         color: 'var(--color-text-primary)',
       }}>
       {children}
@@ -106,12 +111,16 @@ export default function MatchNew() {
       <h1 className="font-display text-3xl mb-5" style={{ color: 'var(--color-text-primary)' }}>Start a Match</h1>
 
       <div className="card mb-4">
-        {/* Format */}
-        <div className="text-sm font-ui font-bold mb-2 uppercase tracking-wide" style={{ color: 'var(--color-text-secondary)' }}>Format</div>
-        <div className="flex gap-2 mb-5">
-          <Tile active={!doubles} onClick={() => setDoubles(false)}><div className="font-display text-lg">Singles</div><div className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>1 v 1</div></Tile>
-          <Tile active={doubles} onClick={() => setDoubles(true)}><div className="font-display text-lg">Doubles</div><div className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>2 v 2</div></Tile>
-        </div>
+        {/* Format (only when the sport plays both) */}
+        {formats.length > 1 && (
+          <>
+            <div className="text-sm font-ui font-bold mb-2 uppercase tracking-wide" style={{ color: 'var(--color-text-secondary)' }}>Format</div>
+            <div className="flex gap-2 mb-5">
+              <Tile active={!doubles} onClick={() => setDoubles(false)}><div className="font-display text-lg">Singles</div><div className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>1 v 1</div></Tile>
+              <Tile active={doubles} onClick={() => setDoubles(true)}><div className="font-display text-lg">Doubles</div><div className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>2 v 2</div></Tile>
+            </div>
+          </>
+        )}
 
         {/* Pool variant */}
         {isPool && (

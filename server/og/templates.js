@@ -1,6 +1,11 @@
 // Card templates. Each exports a function that takes data and returns a
 // satori element. The shared `frame()` wraps every card with the cream
-// background, padding, and the permanent "Cornhole249" watermark footer.
+// background, padding, and the permanent "Games249" watermark footer.
+//
+// Per-sport colour: every exported card accepts `data.accent`
+// ({ primary, secondary }) — the league's sport accent — and is built with it
+// swapped into C.primary / C.secondary (see withAccent). Cornhole's accent is
+// the C default, so cornhole cards look exactly as before.
 
 const { h } = require('./render');
 
@@ -34,6 +39,13 @@ const PALETTES = [
   '#3A6B35', '#D48B2D', '#B94040', '#6366F1', '#EC4899',
   '#14B8A6', '#F59E0B', '#8B5CF6', '#06B6D4', '#84CC16',
 ];
+
+// Translucent tint of the current primary colour (winner highlights, etc.).
+function soft(alpha) {
+  const hex = String(C.primary).replace('#', '');
+  const n = parseInt(hex.length === 3 ? hex.split('').map((c) => c + c).join('') : hex, 16);
+  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${alpha})`;
+}
 
 function avatarColor(seed) {
   let hash = 0;
@@ -115,7 +127,7 @@ function Watermark({ caption }) {
     h(
       'div',
       { style: { display: 'flex', alignItems: 'center', gap: 12 } },
-      h('span', { style: { fontFamily: 'Abril Fatface', fontSize: 26 } }, 'Cornhole249'),
+      h('span', { style: { fontFamily: 'Abril Fatface', fontSize: 26 } }, 'Games249'),
       h(
         'span',
         { style: { opacity: 0.6, fontSize: 15 } },
@@ -295,7 +307,7 @@ function gameCard(game) {
           alignItems: 'center',
           flex: 1,
           padding: 28,
-          background: won ? 'rgba(58,107,53,0.10)' : 'rgba(44,36,22,0.03)',
+          background: won ? soft(0.10) : 'rgba(44,36,22,0.03)',
           borderRadius: 24,
           border: won
             ? `3px solid ${C.primary}`
@@ -376,7 +388,8 @@ function gameCard(game) {
               gap: 12,
             },
           },
-          h(
+          // Format chip — omitted (format_badge null) for single-format sports.
+          game.format_badge === null ? null : h(
             'div',
             {
               style: {
@@ -388,7 +401,7 @@ function gameCard(game) {
                 fontWeight: 900,
               },
             },
-            game.game_type
+            game.format_badge || game.game_type
           ),
           h('span', null, game.league_name || 'Cornhole249')
         ),
@@ -619,8 +632,8 @@ function playerCard(player) {
           h(
             'div',
             { style: { display: 'flex', gap: 10, marginTop: 2, marginBottom: 4 } },
-            player.rank_1v1 ? RankBadge(player.rank_1v1, '1v1') : null,
-            player.rank_2v2 ? RankBadge(player.rank_2v2, '2v2') : null
+            player.rank_1v1 ? RankBadge(player.rank_1v1, player.rank_labels?.individual || '1v1') : null,
+            player.rank_2v2 ? RankBadge(player.rank_2v2, player.rank_labels?.pair || '2v2') : null
           ),
         h(
           'div',
@@ -1017,7 +1030,7 @@ function tournamentOverviewCard(t) {
             alignItems: 'center',
             justifyContent: 'space-between',
             padding: '4px 12px',
-            background: won ? 'rgba(58,107,53,0.10)' : 'transparent',
+            background: won ? soft(0.10) : 'transparent',
             borderRadius: 6,
             gap: 8,
           },
@@ -1192,7 +1205,7 @@ function tournamentMatchCard(m) {
           alignItems: 'center',
           flex: 1,
           padding: 24,
-          background: won ? 'rgba(58,107,53,0.10)' : 'rgba(44,36,22,0.03)',
+          background: won ? soft(0.10) : 'rgba(44,36,22,0.03)',
           borderRadius: 24,
           border: won
             ? `3px solid ${C.primary}`
@@ -1318,19 +1331,38 @@ function fallbackCard() {
             lineHeight: 1.3,
           },
         },
-        'But Cornhole249 is still here — make a league for your crew.'
+        'But Games249 is still here — make a league for your crew.'
       )
     ),
     { footerCaption: 'cornhole249.com — start a league' }
   );
 }
 
+// Build a card with the league's sport accent swapped into C. Building the
+// element tree is synchronous (satori renders it later from plain style
+// objects), so the swap can't leak into another card; restored in finally.
+const DEFAULT_ACCENT = { primary: C.primary, secondary: C.secondary };
+function withAccent(cardFn) {
+  return (data) => {
+    const accent = (data && data.accent) || DEFAULT_ACCENT;
+    const prev = { primary: C.primary, secondary: C.secondary };
+    C.primary = accent.primary || DEFAULT_ACCENT.primary;
+    C.secondary = accent.secondary || DEFAULT_ACCENT.secondary;
+    try {
+      return cardFn(data);
+    } finally {
+      C.primary = prev.primary;
+      C.secondary = prev.secondary;
+    }
+  };
+}
+
 module.exports = {
-  gameCard,
-  playerCard,
-  standingsCard,
-  tournamentOverviewCard,
-  tournamentMatchCard,
+  gameCard: withAccent(gameCard),
+  playerCard: withAccent(playerCard),
+  standingsCard: withAccent(standingsCard),
+  tournamentOverviewCard: withAccent(tournamentOverviewCard),
+  tournamentMatchCard: withAccent(tournamentMatchCard),
   fallbackCard,
   C,
 };

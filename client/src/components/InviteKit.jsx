@@ -66,7 +66,7 @@ export default function InviteKit({ joinLink, joinCode, leagueName = 'our league
   const handleShare = () => {
     if (navigator.share) {
       navigator.share({
-        title: `Join ${leagueName} on Cornhole249`,
+        title: `Join ${leagueName} on Games249`,
         url: joinLink,
       }).catch(() => {});
       capture('invite_sent', { channel: 'native_share' });
@@ -77,13 +77,13 @@ export default function InviteKit({ joinLink, joinCode, leagueName = 'our league
   };
 
   const smsBody = encodeURIComponent(
-    `Hey! Come join ${leagueName} on Cornhole249 — track standings, games, and call out trash talk. Here's your invite link: ${joinLink}`
+    `Hey! Come join ${leagueName} on Games249 — track standings, games, and call out trash talk. Here's your invite link: ${joinLink}`
   );
   const smsHref = `sms:?&body=${smsBody}`;
 
-  const emailSubject = encodeURIComponent(`You're invited to ${leagueName} on Cornhole249`);
+  const emailSubject = encodeURIComponent(`You're invited to ${leagueName} on Games249`);
   const emailBody = encodeURIComponent(
-    `Hey!\n\nYou've been invited to join ${leagueName} on Cornhole249.\n\nUse this link to register: ${joinLink}\n\nSee you on the boards.`
+    `Hey!\n\nYou've been invited to join ${leagueName} on Games249.\n\nUse this link to register: ${joinLink}\n\nSee you there.`
   );
   const emailHref = `mailto:?subject=${emailSubject}&body=${emailBody}`;
 

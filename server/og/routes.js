@@ -19,7 +19,32 @@ const {
   fallbackCard,
 } = require('./templates');
 
+const { getSport, DEFAULT_SPORT, sportFormats, formatLabel } = require('../lib/sports');
+
 const router = express.Router();
+
+// League context for a card: name + sport accent (+ the sport key). Looked up
+// by slug (?league=…) or id (the entity's league_id). Unknown/missing → the
+// flagship cornhole249 league, which is what every card showed before.
+async function resolveLeague(db, { slug, id } = {}) {
+  let row = null;
+  if (slug) {
+    row = await db.selectFrom('leagues').select(['id', 'name', 'slug', 'sport']).where('slug', '=', String(slug)).executeTakeFirst();
+  } else if (id) {
+    row = await db.selectFrom('leagues').select(['id', 'name', 'slug', 'sport']).where('id', '=', parseInt(id)).executeTakeFirst();
+  }
+  if (!row) {
+    row = await db.selectFrom('leagues').select(['id', 'name', 'slug', 'sport']).where('id', '=', 1).executeTakeFirst();
+  }
+  const sport = row?.sport || DEFAULT_SPORT;
+  return {
+    id: row?.id ?? 1,
+    name: row?.name || 'Cornhole249',
+    slug: row?.slug || 'cornhole249',
+    sport,
+    accent: getSport(sport).accent,
+  };
+}
 
 // DiceBear serves SVG by default; satori renders SVGs poorly as <img> sources.
 // Swap the format segment so satori gets a PNG it can decode.
@@ -107,9 +132,13 @@ router.get('/game/:id.png', async (req, res) => {
       try { weather = JSON.parse(game.weather_json); } catch (e) { /* ignore */ }
     }
 
+    const league = await resolveLeague(db, { id: game.league_id });
     const data = {
       game_type: game.game_type,
-      league_name: 'Cornhole249',
+      // Format chip only when the sport plays more than one format.
+      format_badge: sportFormats(league.sport).length > 1 ? game.game_type : null,
+      league_name: league.name,
+      accent: league.accent,
       played_at: game.played_at,
       team1: team1.map((p) => ({ name: p.display_name, avatarUrl: normalizeAvatarUrl(p.avatar_url) })),
       team2: team2.map((p) => ({ name: p.display_name, avatarUrl: normalizeAvatarUrl(p.avatar_url) })),
@@ -144,11 +173,20 @@ router.get('/player/:id.png', async (req, res) => {
       .executeTakeFirst();
     if (!user) return serveFallback(res);
 
+    // ?league=<slug> scopes the card to that league (what the league-scoped
+    // profile shows). Without it the card keeps its original all-leagues stats
+    // so previously shared links render the same.
+    const scoped = req.query.league ? await resolveLeague(db, { slug: req.query.league }) : null;
+    const leagueId = scoped ? scoped.id : null;
+    const leagueCond = leagueId ? sql`AND g.league_id = ${leagueId}` : sql``;
+
     // Career stats (uses MAX(score) on opponent team — handles the 2v2 doubled-
     // score issue, same as /api/users/:id).
     const { rows: statsRows } = await sql`
-      SELECT COUNT(*) as gp, SUM(is_winner) as wins, COUNT(*) - SUM(is_winner) as losses
-      FROM game_participants WHERE user_id = ${id}
+      SELECT COUNT(*) as gp, SUM(gp.is_winner) as wins, COUNT(*) - SUM(gp.is_winner) as losses
+      FROM game_participants gp
+      JOIN games g ON g.id = gp.game_id
+      WHERE gp.user_id = ${id} ${leagueCond}
     `.execute(db);
     const stats = statsRows[0] || {};
 
@@ -159,7 +197,8 @@ router.get('/player/:id.png', async (req, res) => {
         SELECT game_id, team, MAX(score) as total_score
         FROM game_participants GROUP BY game_id, team
       ) opp ON opp.game_id = gp.game_id AND opp.team != gp.team
-      WHERE gp.user_id = ${id}
+      JOIN games g ON g.id = gp.game_id
+      WHERE gp.user_id = ${id} ${leagueCond}
     `.execute(db);
     const diff = diffRows[0] || {};
 
@@ -168,7 +207,7 @@ router.get('/player/:id.png', async (req, res) => {
       SELECT gp.is_winner
       FROM game_participants gp
       JOIN games g ON gp.game_id = g.id
-      WHERE gp.user_id = ${id}
+      WHERE gp.user_id = ${id} ${leagueCond}
       ORDER BY g.played_at DESC
       LIMIT 30
     `.execute(db);
@@ -184,8 +223,12 @@ router.get('/player/:id.png', async (req, res) => {
       streak = (first ? 'W' : 'L') + n;
     }
 
-    const rank_1v1 = await computeRank1v1(db, id);
-    const rank_2v2 = await computeBestRank2v2(db, id);
+    // Individual rank: 1v1 standings, or the all-games 'players' view for a
+    // partners-only sport (it has no 1v1 games).
+    const sportKey = scoped ? scoped.sport : DEFAULT_SPORT;
+    const individualView = sportFormats(sportKey).includes('1v1') ? '1v1' : 'players';
+    const rank_1v1 = await computeRank1v1(db, id, leagueId, individualView);
+    const rank_2v2 = await computeBestRank2v2(db, id, leagueId);
 
     const gp = parseInt(stats.gp) || 0;
     const wins = parseInt(stats.wins) || 0;
@@ -203,9 +246,14 @@ router.get('/player/:id.png', async (req, res) => {
       streak,
       rank_1v1,
       rank_2v2,
+      rank_labels: {
+        individual: formatLabel(sportKey, individualView),
+        pair: formatLabel(sportKey, '2v2'),
+      },
+      accent: scoped ? scoped.accent : undefined,
     };
 
-    return serveCard(res, 'player', id, data, playerCard);
+    return serveCard(res, 'player', leagueId ? `${id}-l${leagueId}` : id, data, playerCard);
   } catch (e) {
     console.error('[OG] /player error:', e);
     return serveFallback(res);
@@ -213,28 +261,34 @@ router.get('/player/:id.png', async (req, res) => {
 });
 
 // ── /og/standings.png ───────────────────────────────────────────────────────
-// Query string: ?type=1v1|2v2  (default 1v1), ?season=YYYY
+// Query string: ?league=<slug> (default cornhole249), ?type=1v1|2v2|players
+// (default: the sport's first view), ?season=YYYY. Scoped to that one league —
+// it used to mix every league's games into a "Cornhole249" image.
 router.get('/standings.png', async (req, res) => {
   try {
     const db = getDb();
-    const type = req.query.type === '2v2' ? '2v2' : '1v1';
+    const league = await resolveLeague(db, { slug: req.query.league || 'cornhole249' });
+    const views = sportFormats(league.sport).includes('1v1') ? ['1v1', '2v2'] : ['players', '2v2'];
+    const type = views.includes(req.query.type) ? req.query.type : views[0];
     const season = req.query.season ? parseInt(req.query.season) : null;
 
     const rows = type === '2v2'
-      ? await buildStandings2v2(db, season)
-      : await buildStandings1v1(db, season);
+      ? await buildStandings2v2(db, season, league.id)
+      : await buildStandings1v1(db, season, league.id, type === 'players' ? null : '1v1');
 
+    const label = formatLabel(league.sport, type);
     const period_label = season
-      ? `Standings · ${type.toUpperCase()} · ${season}`
-      : `Standings · ${type.toUpperCase()} · All Time`;
+      ? `Standings · ${label} · ${season}`
+      : `Standings · ${label} · All Time`;
 
     const data = {
-      league_name: 'Cornhole249',
+      league_name: league.name,
       period_label,
       rows: rows.slice(0, 5),
+      accent: league.accent,
     };
 
-    const id = `${type}-${season || 'all'}`;
+    const id = `l${league.id}-${type}-${season || 'all'}`;
     return serveCard(res, 'standings', id, data, standingsCard);
   } catch (e) {
     console.error('[OG] /standings error:', e);
@@ -274,9 +328,11 @@ router.get('/tournament/:id.png', async (req, res) => {
       )
     );
 
+    const league = await resolveLeague(db, { id: t.league_id });
     const data = {
       name: t.name,
       game_type: t.game_type,
+      accent: league.accent,
       format: t.format,
       status: t.status,
       teams_count: rounds[0] ? rounds[0].length * 2 : null,
@@ -322,10 +378,12 @@ router.get('/tournament/:id/match/:matchId.png', async (req, res) => {
     `.execute(db);
     const totalRounds = totalRoundsRows[0]?.r;
 
+    const league = await resolveLeague(db, { id: t.league_id });
     const data = {
       tournament_name: t.name,
       round_label: roundLabel(totalRounds, match.round),
       game_type: t.game_type,
+      accent: league.accent,
       team1: t1Players,
       team2: t2Players,
       t1Score: match.score_team1 ?? 0,
@@ -396,25 +454,29 @@ async function hydrateMatchForOverview(db, m) {
   };
 }
 
-// 1v1 rank: standings sorted by pts (wins*2) desc, win% desc — find this user.
-async function computeRank1v1(db, userId) {
+// Individual rank: standings sorted by pts (wins*2) desc, win% desc — find this
+// user. view '1v1' = singles games only; 'players' = every game (partners-only
+// sports). leagueId null = all leagues (legacy unscoped player card).
+async function computeRank1v1(db, userId, leagueId = null, view = '1v1') {
   const { rows } = await sql`
     SELECT gp.user_id, COUNT(*) as gp_count, SUM(gp.is_winner) as wins
     FROM game_participants gp
-    JOIN games g ON gp.game_id = g.id AND g.game_type = '1v1'
+    JOIN games g ON gp.game_id = g.id
+      ${view === '1v1' ? sql`AND g.game_type = '1v1'` : sql``}
+      ${leagueId ? sql`AND g.league_id = ${leagueId}` : sql``}
     GROUP BY gp.user_id
     ORDER BY (SUM(gp.is_winner) * 2) DESC, (SUM(gp.is_winner) * 1.0 / COUNT(*)) DESC
   `.execute(db);
-  const idx = rows.findIndex((r) => r.user_id === userId);
+  const idx = rows.findIndex((r) => Number(r.user_id) === Number(userId));
   return idx >= 0 ? idx + 1 : null;
 }
 
 // 2v2 rank: best rank across all pairs this user is part of.
-async function computeBestRank2v2(db, userId) {
-  const rows = await buildStandings2v2(db, null);
+async function computeBestRank2v2(db, userId, leagueId = null) {
+  const rows = await buildStandings2v2(db, null, leagueId);
   let best = null;
   for (let i = 0; i < rows.length; i++) {
-    if (rows[i].user_ids && rows[i].user_ids.includes(userId)) {
+    if (rows[i].user_ids && rows[i].user_ids.map(Number).includes(Number(userId))) {
       const rank = i + 1;
       if (best === null || rank < best) best = rank;
     }
@@ -422,9 +484,10 @@ async function computeBestRank2v2(db, userId) {
   return best;
 }
 
-// Replicates /api/standings/1v1 row shape (minus computed streak/last5 for the
-// non-target rows — standings card only uses what's listed below).
-async function buildStandings1v1(db, season) {
+// Individual standings rows for the standings card. typeFilter '1v1' mirrors
+// /api/standings/1v1; null = every game in the league (mirrors /players). The
+// opponent score is MAX per team so 2v2 team scores aren't double-counted.
+async function buildStandings1v1(db, season, leagueId = null, typeFilter = '1v1') {
   const { rows } = await sql`
     SELECT
       gp.user_id,
@@ -434,17 +497,16 @@ async function buildStandings1v1(db, season) {
       SUM(gp.is_winner) as wins,
       COUNT(*) - SUM(gp.is_winner) as losses,
       SUM(gp.score) as total_scored,
-      SUM(CASE WHEN gp.team = 1 THEN opp.opp_score ELSE opp2.opp_score END) as total_against
+      SUM(COALESCE(opp.opp_score, 0)) as total_against
     FROM game_participants gp
-    JOIN games g ON gp.game_id = g.id AND g.game_type = '1v1'
+    JOIN games g ON gp.game_id = g.id
+      ${typeFilter ? sql`AND g.game_type = ${typeFilter}` : sql``}
       ${season ? sql`AND g.season = ${season}` : sql``}
+      ${leagueId ? sql`AND g.league_id = ${leagueId}` : sql``}
     JOIN users u ON gp.user_id = u.id
     LEFT JOIN (
-      SELECT game_id, SUM(score) as opp_score FROM game_participants WHERE team = 2 GROUP BY game_id
-    ) opp ON opp.game_id = gp.game_id AND gp.team = 1
-    LEFT JOIN (
-      SELECT game_id, SUM(score) as opp_score FROM game_participants WHERE team = 1 GROUP BY game_id
-    ) opp2 ON opp2.game_id = gp.game_id AND gp.team = 2
+      SELECT game_id, team, MAX(score) as opp_score FROM game_participants GROUP BY game_id, team
+    ) opp ON opp.game_id = gp.game_id AND opp.team != gp.team
     GROUP BY gp.user_id, u.display_name, u.avatar_url
     ORDER BY SUM(gp.is_winner) * 2 DESC, SUM(gp.is_winner) * 1.0 / COUNT(*) DESC
   `.execute(db);
@@ -458,17 +520,18 @@ async function buildStandings1v1(db, season) {
     pts: parseInt(r.wins) * 2,
     win_pct: parseInt(r.gp) > 0 ? Math.round((parseInt(r.wins) / parseInt(r.gp)) * 1000) / 10 : 0,
     plus_minus: (parseInt(r.total_scored) || 0) - (parseInt(r.total_against) || 0),
-    streak: await streakFor(db, r.user_id, '1v1', season),
+    streak: await streakFor(db, r.user_id, typeFilter, season, leagueId),
   })));
 }
 
 // 2v2 standings — pair-based. Mirrors /api/standings/2v2 logic in standings.js
 // but inlined to avoid coupling. Returns rows with display_name set to the
 // pair label "A & B" so the standings card can render them.
-async function buildStandings2v2(db, season) {
+async function buildStandings2v2(db, season, leagueId = null) {
   const { rows: games } = await sql`
     SELECT id as game_id FROM games WHERE game_type = '2v2'
     ${season ? sql`AND season = ${season}` : sql``}
+    ${leagueId ? sql`AND league_id = ${leagueId}` : sql``}
     ORDER BY played_at ASC
   `.execute(db);
 
@@ -531,16 +594,18 @@ async function buildStandings2v2(db, season) {
     pts: pair.wins * 2,
     win_pct: pair.gp > 0 ? Math.round((pair.wins / pair.gp) * 1000) / 10 : 0,
     plus_minus: pair.total_scored - pair.total_against,
-    streak: await pairStreak(db, pair.user_ids, season),
+    streak: await pairStreak(db, pair.user_ids, season, leagueId),
   })));
 }
 
-async function streakFor(db, userId, type, season) {
+async function streakFor(db, userId, type, season, leagueId = null) {
   const { rows } = await sql`
     SELECT gp.is_winner FROM game_participants gp
     JOIN games g ON gp.game_id = g.id
-    WHERE gp.user_id = ${userId} AND g.game_type = ${type}
+    WHERE gp.user_id = ${userId}
+    ${type ? sql`AND g.game_type = ${type}` : sql``}
     ${season ? sql`AND g.season = ${season}` : sql``}
+    ${leagueId ? sql`AND g.league_id = ${leagueId}` : sql``}
     ORDER BY g.played_at DESC LIMIT 20
   `.execute(db);
   if (!rows.length) return '';
@@ -553,13 +618,14 @@ async function streakFor(db, userId, type, season) {
   return (first ? 'W' : 'L') + n;
 }
 
-async function pairStreak(db, ids, season) {
+async function pairStreak(db, ids, season, leagueId = null) {
   const { rows } = await sql`
     SELECT gp1.is_winner FROM games g
     JOIN game_participants gp1 ON gp1.game_id = g.id AND gp1.user_id = ${ids[0]}
     JOIN game_participants gp2 ON gp2.game_id = g.id AND gp2.user_id = ${ids[1]} AND gp2.team = gp1.team
     WHERE g.game_type = '2v2'
     ${season ? sql`AND g.season = ${season}` : sql``}
+    ${leagueId ? sql`AND g.league_id = ${leagueId}` : sql``}
     ORDER BY g.played_at DESC LIMIT 20
   `.execute(db);
   if (!rows.length) return '';

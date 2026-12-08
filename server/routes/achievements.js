@@ -1,7 +1,8 @@
 const express = require('express');
 const router = express.Router();
 const { getDb } = require('../db');
-const { ACHIEVEMENT_DEFS } = require('../lib/achievements');
+const { achievementsForSport } = require('../lib/achievements');
+const { DEFAULT_SPORT } = require('../lib/sports');
 
 // GET /api/achievements/:user_id
 router.get('/:user_id', async (req, res) => {
@@ -17,7 +18,10 @@ router.get('/:user_id', async (req, res) => {
 
     const earnedKeys = new Set(earned.map((a) => a.achievement_key));
 
-    const result = ACHIEVEMENT_DEFS.map((def) => ({
+    // Only list what can be earned in this league's sport. Rows earned under
+    // an older rule (e.g. pool shutouts before the fix) are kept in the DB but
+    // still shown if their definition applies here.
+    const result = achievementsForSport(req.league?.sport || DEFAULT_SPORT).map((def) => ({
       ...def,
       earned: earnedKeys.has(def.key),
       earned_at: earned.find((a) => a.achievement_key === def.key)?.earned_at || null,

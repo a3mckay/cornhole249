@@ -16,6 +16,7 @@ export function useStandings(type = '1v1', season = null, variant = null) {
 
     let fetchFn;
     if (type === 'cutthroat') fetchFn = standingsApi.cutthroat;
+    else if (type === 'players') fetchFn = standingsApi.players;
     else if (type === '1v1') fetchFn = standingsApi.oneVone;
     else fetchFn = standingsApi.twoVtwo;
 

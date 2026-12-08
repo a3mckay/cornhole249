@@ -1,7 +1,7 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
 import WeatherBadge from './WeatherBadge';
-import { variantLabel, getSport, earlyLossNote } from '../sports';
+import { variantLabel, getSport, earlyLossNote, sportFormats } from '../sports';
 import { useLeaguePath, useLeague } from '../contexts/LeagueContext';
 
 function TeamDisplay({ players, scoreNode, isWinner }) {
@@ -90,7 +90,8 @@ export default function GameCard({ game }) {
           <div className="flex items-center gap-2">
             {/* Cutthroat's type duplicates the 🔪 variant badge — show only the
                 variant chip for it. */}
-            {game.game_type !== 'cutthroat' && (
+            {/* The format badge only helps when the sport plays more than one. */}
+            {game.game_type !== 'cutthroat' && sportFormats(sport).length > 1 && (
               <span
                 className="px-2 py-0.5 rounded-full text-xs font-ui font-bold"
                 style={{
@@ -104,7 +105,7 @@ export default function GameCard({ game }) {
             {variantLabel(game.game_variant) && (
               <span
                 className="px-2 py-0.5 rounded-full text-xs font-ui font-bold"
-                style={{ background: 'rgba(31,92,61,0.12)', color: 'var(--color-primary)' }}
+                style={{ background: 'color-mix(in srgb, var(--color-primary) 12%, transparent)', color: 'var(--color-primary)' }}
               >
                 {variantLabel(game.game_variant)}
               </span>

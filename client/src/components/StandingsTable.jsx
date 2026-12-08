@@ -50,6 +50,8 @@ const FULL_COLS = [
 
 export default function StandingsTable({ data, type = '1v1', cutthroat = false }) {
   const COLS = cutthroat ? CUTTHROAT_COLS : FULL_COLS;
+  // Pair rows (2v2 partnerships) vs individual rows ('1v1', 'players', cutthroat).
+  const isPairs = type === '2v2';
   const lp = useLeaguePath();
   const [sortKey, setSortKey] = useState('pts');
   const [sortDir, setSortDir] = useState('desc');
@@ -69,8 +71,8 @@ export default function StandingsTable({ data, type = '1v1', cutthroat = false }
   const sorted = [...data].sort((a, b) => {
     if (sortKey === 'name') {
       // Guard against mismatched data/type during the brief transitional render
-      const aName = (type === '2v2' ? (a.players?.map((p) => p.display_name).join(' & ')) : a.display_name) ?? '';
-      const bName = (type === '2v2' ? (b.players?.map((p) => p.display_name).join(' & ')) : b.display_name) ?? '';
+      const aName = (isPairs ? (a.players?.map((p) => p.display_name).join(' & ')) : a.display_name) ?? '';
+      const bName = (isPairs ? (b.players?.map((p) => p.display_name).join(' & ')) : b.display_name) ?? '';
       return sortDir === 'asc' ? aName.localeCompare(bName) : bName.localeCompare(aName);
     }
     if (sortKey === 'streak') {
@@ -114,7 +116,7 @@ export default function StandingsTable({ data, type = '1v1', cutthroat = false }
               >
                 <td className="px-3 py-2 font-display text-lg opacity-70">{i + 1}</td>
                 <td className="px-3 py-2">
-                  {type === '1v1' ? (
+                  {!isPairs ? (
                     <Link
                       to={lp(`players/${row.user_id}`)}
                       className="flex items-center gap-2 hover:opacity-80"
