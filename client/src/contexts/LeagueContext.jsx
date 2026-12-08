@@ -74,6 +74,9 @@ export function LeagueProvider({ slug: slugProp }) {
   const [raceToTarget, setRaceToTarget] = useState(null);
   // Euchre house rules the league has ticked ({ stick_the_dealer: true, … }).
   const [houseRules, setHouseRules] = useState({});
+  // The league's instant-join short code (only sent to members — see the
+  // server's redactLeague). Powers the Home page "Scan to Join" QR.
+  const [shortCode, setShortCode] = useState(null);
 
   // Track which CSS variable overrides we've applied so we can clean them up on unmount / slug change
   const appliedThemeRef = useRef(null);
@@ -91,6 +94,7 @@ export function LeagueProvider({ slug: slugProp }) {
         setSport(league?.sport || DEFAULT_SPORT);
         setRaceToTarget(league?.race_to_target != null ? Number(league.race_to_target) : null);
         setHouseRules(parseHouseRules(league?.house_rules_json));
+        setShortCode(league?.short_code || null);
         // Always reflect the league's REAL plan (plan_override wins — that's the
         // superadmin comp set via /admin). cornhole249 used to be hardcoded 'pro'
         // here, which split-brained the UI (server enforced the real plan, client
@@ -110,6 +114,7 @@ export function LeagueProvider({ slug: slugProp }) {
         setSport(DEFAULT_SPORT);
         setRaceToTarget(null);
         setHouseRules({});
+        setShortCode(null);
       });
   }, [slug]);
 
@@ -222,7 +227,7 @@ export function LeagueProvider({ slug: slugProp }) {
   const passExpired = daysRemaining !== null && daysRemaining <= 0;
 
   return (
-    <LeagueContext.Provider value={{ slug, leagueId, plan, expiresAt, graceEndsAt, leagueName, tagline, createdAt, userPendingRequest, leagueRules, customRules, theme, sport, raceToTarget, houseRules, setHouseRules }}>
+    <LeagueContext.Provider value={{ slug, leagueId, plan, expiresAt, graceEndsAt, leagueName, tagline, createdAt, userPendingRequest, leagueRules, customRules, theme, sport, raceToTarget, houseRules, setHouseRules, shortCode }}>
       {isFrozen && (
         <div
           className="px-4 py-2.5 text-sm font-ui flex items-center gap-3"

@@ -10,7 +10,7 @@ import AchievementBadge from '../components/AchievementBadge';
 import GameCard from '../components/GameCard';
 import ShareButton from '../components/ShareButton';
 import { useLeaguePath, useLeague } from '../contexts/LeagueContext';
-import { sportFormats, formatLabel } from '../sports';
+import { sportFormats, formatLabel, getSport } from '../sports';
 
 const CONDITION_COLORS = { 'Clear': '#F59E0B', 'Partly Cloudy': '#6B7280', 'Rain': '#3B82F6', 'Overcast': '#9CA3AF', 'Drizzle': '#60A5FA', 'Heavy Rain': '#1D4ED8', 'Thunderstorm': '#7C3AED' };
 
@@ -498,7 +498,8 @@ export default function PlayerProfile() {
 
       {/* Weather & Venue stats */}
       <div className="grid sm:grid-cols-2 gap-5 mb-6">
-        {weatherStats.length > 0 && (
+        {/* Weather — outdoor sports only (indoor leagues may hold old saved weather) */}
+        {getSport(sport).outdoor !== false && weatherStats.length > 0 && (
           <div className="card">
             <h3 className="font-display text-xl mb-3" style={{ color: 'var(--color-text-primary)' }}>Weather Performance</h3>
             <div className="h-48">

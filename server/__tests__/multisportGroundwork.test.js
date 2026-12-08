@@ -434,3 +434,29 @@ describe('per-sport profile Elo', () => {
     expect(corn.body.elo_rating).toBe(1100);
   });
 });
+
+describe('weather is outdoor-only', () => {
+  // Pool games logged before the indoor rule can still carry saved weather.
+  const WEATHER = JSON.stringify({ condition: 'Thunderstorm', temp_c: 18 });
+
+  test('indoor league weather endpoints return nothing', async () => {
+    const pool = await request(app).get('/api/l/pool249/stats/weather');
+    expect(pool.status).toBe(200);
+    expect(pool.body).toEqual([]);
+    const performers = await request(app).get('/api/l/pool249/stats/weather-performers');
+    expect(performers.status).toBe(200);
+    expect(performers.body).toEqual([]);
+  });
+
+  test('share images drop saved weather for indoor games but keep it outdoors', async () => {
+    const agent = await agentAs(1);
+    const poolGame = await agent.post('/api/l/pool249/games').send({ ...g1v1(1, 2, 7, 3), game_variant: 'nine_ball' });
+    const cornGame = await agent.post('/api/games').send(g1v1(1, 2, 21, 15));
+    rawTestDb.prepare('UPDATE games SET weather_json = ? WHERE id IN (?, ?)').run(WEATHER, poolGame.body.id, cornGame.body.id);
+
+    await request(app).get(`/og/game/${poolGame.body.id}.png`);
+    expect(textOf(renderedNodes.at(-1))).not.toContain('Thunderstorm');
+    await request(app).get(`/og/game/${cornGame.body.id}.png`);
+    expect(textOf(renderedNodes.at(-1))).toContain('Thunderstorm');
+  });
+});

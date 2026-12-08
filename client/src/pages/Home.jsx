@@ -29,12 +29,15 @@ function StringLights() {
 }
 
 export default function Home() {
-  const { slug, leagueName, tagline, createdAt, userPendingRequest } = useLeague();
+  const { slug, leagueName, tagline, createdAt, userPendingRequest, shortCode } = useLeague();
   const lp = useLeaguePath();
   const { leagues, refreshUser } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const [switcherOpen, setSwitcherOpen] = useState(false);
+  // Height the switcher list may use: from below the league-name button to just
+  // above the phone's bottom bar (and its raised Home button). Longer lists scroll.
+  const [switcherMaxH, setSwitcherMaxH] = useState(360);
   const switcherRef = useRef(null);
   const [joinToast, setJoinToast] = useState(null);
   const [requestToast, setRequestToast] = useState(null);
@@ -170,21 +173,31 @@ export default function Home() {
       )}
 
       {/* Hero */}
+      {/* No overflow-hidden here: it clipped the league switcher dropdown at
+          the card's bottom edge. Only the decorations are clipped to the
+          rounded card, in their own layer. */}
       <div
-        className="relative rounded-[20px] overflow-hidden mb-8 pt-12 pb-10 px-6 text-center"
+        className="relative rounded-[20px] mb-8 pt-12 pb-10 px-6 text-center"
         style={{
           background: 'linear-gradient(160deg, #D48B2D 0%, #E8A84A 30%, #87CEEB 100%)',
           boxShadow: '4px 4px 0px var(--color-border)',
         }}
       >
-        <StringLights />
+        <div className="absolute inset-0 rounded-[20px] overflow-hidden pointer-events-none" aria-hidden="true">
+          <StringLights />
+        </div>
         <div className="relative z-10">
           {/* League name — pill button with switcher if user has multiple leagues */}
           <div className="flex justify-center mb-2">
             {otherLeagues.length > 0 ? (
               <div className="relative" ref={switcherRef}>
                 <button
-                  onClick={() => setSwitcherOpen((o) => !o)}
+                  onClick={(e) => {
+                    const r = e.currentTarget.getBoundingClientRect();
+                    // 8px gap above the list + ~100px for the bottom bar and Home button.
+                    setSwitcherMaxH(Math.max(180, Math.round(window.innerHeight - r.bottom - 8 - 100)));
+                    setSwitcherOpen((o) => !o);
+                  }}
                   className="flex items-center gap-2 px-4 py-1.5 rounded-full font-display text-5xl md:text-7xl text-white drop-shadow-lg"
                   style={{ textShadow: '2px 2px 0px rgba(0,0,0,0.2)', background: 'rgba(255,255,255,0.15)', border: '2px solid rgba(255,255,255,0.35)' }}
                 >
@@ -193,8 +206,8 @@ export default function Home() {
                 </button>
                 {switcherOpen && (
                   <div
-                    className="absolute left-1/2 -translate-x-1/2 mt-2 rounded-2xl shadow-xl overflow-hidden z-20 min-w-48"
-                    style={{ background: 'var(--color-surface)', border: '1px solid var(--color-border)' }}
+                    className="absolute left-1/2 -translate-x-1/2 mt-2 rounded-2xl shadow-xl z-20 min-w-48 overflow-y-auto overscroll-contain"
+                    style={{ background: 'var(--color-surface)', border: '1px solid var(--color-border)', maxHeight: switcherMaxH }}
                   >
                     {(leagues || []).map((l) => (
                       <button
@@ -363,8 +376,26 @@ export default function Home() {
             </div>
           )}
 
-          {/* QR Code */}
-          <QRShare inline />
+          {/* Scan to Join — members show it to friends at the table. It opens
+              THIS league's instant join (its short code, same as the printable
+              poster), not the site's front page. Non-members get a request
+              button instead. */}
+          {currentLeagueData ? (
+            <QRShare
+              inline
+              title="Scan to Join"
+              caption={`Friends scan this to join ${leagueName || 'this league'}.`}
+              url={`${window.location.origin}${shortCode ? `/find-league?code=${shortCode}` : `/l/${slug}/join`}`}
+            />
+          ) : (
+            <div className="card text-center">
+              <div className="font-display text-xl mb-2" style={{ color: 'var(--color-text-primary)' }}>Want in?</div>
+              <p className="text-sm font-ui mb-3" style={{ color: 'var(--color-text-secondary)' }}>
+                Ask to join {leagueName || 'this league'} — an admin will let you in.
+              </p>
+              <Link to={`/l/${slug}/join`} className="btn btn-primary">Request to join →</Link>
+            </div>
+          )}
         </div>
       </div>
     </div>

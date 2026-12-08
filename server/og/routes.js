@@ -129,7 +129,9 @@ router.get('/game/:id.png', async (req, res) => {
     if (!team1.length || !team2.length) return serveFallback(res);
 
     let weather = null;
-    if (game.weather_json) {
+    // Indoor sports never show weather (older pool games may still have some saved).
+    const gameSport = (await db.selectFrom('leagues').select(['sport']).where('id', '=', game.league_id).executeTakeFirst())?.sport;
+    if (game.weather_json && getSport(gameSport || DEFAULT_SPORT).outdoor !== false) {
       try { weather = JSON.parse(game.weather_json); } catch (e) { /* ignore */ }
     }
 

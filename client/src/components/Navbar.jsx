@@ -135,7 +135,7 @@ export default function Navbar() {
             {switcherOpen && (
               <>
                 <div className="fixed inset-0 z-40" onClick={() => setSwitcherOpen(false)} />
-                <div className="absolute left-0 mt-2 w-60 rounded-card shadow-card border overflow-hidden z-50 py-1"
+                <div className="absolute left-0 mt-2 w-60 rounded-card shadow-card border z-50 py-1 max-h-[70vh] overflow-y-auto overscroll-contain"
                   style={{ background: 'var(--color-surface)', borderColor: 'var(--color-border)' }}>
                   {sportGroups.map((sportKey) => (
                     <div key={sportKey}>

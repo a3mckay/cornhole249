@@ -1,6 +1,7 @@
 const { sql } = require('../db');
 
 const { FREE_MEMBER_CAP, leagueHasProAccess } = require('./plan');
+const { hasFormat } = require('./sports');
 
 async function leaguePreview(db, leagueId) {
   const year = new Date().getFullYear();
@@ -39,7 +40,7 @@ async function leaguePreview(db, leagueId) {
       COUNT(*) - SUM(gp.is_winner) as losses
     FROM game_participants gp
     JOIN games g ON gp.game_id = g.id
-      AND g.game_type = '1v1'
+      ${hasFormat(league.sport, '1v1') ? sql`AND g.game_type = '1v1'` : sql``}
       AND g.season = ${year}
       AND g.league_id = ${leagueId}
     JOIN users u ON gp.user_id = u.id

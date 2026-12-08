@@ -46,3 +46,15 @@ describe('QRShare (inline)', () => {
     expect(qr.getAttribute('data-value')).toBeDefined();
   });
 });
+
+describe('QRShare with a league join link', () => {
+  test('encodes and copies the given link, not the site root', async () => {
+    const link = 'https://www.cornhole249.com/find-league?code=ABC123';
+    render(<QRShare inline url={link} caption="Friends scan this to join Euchre249." />);
+    expect(screen.getByTestId('qr-code').getAttribute('data-value')).toBe(link);
+    expect(screen.getByText('www.cornhole249.com/find-league?code=ABC123')).toBeInTheDocument();
+    expect(screen.getByText('Friends scan this to join Euchre249.')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('copy-link-btn'));
+    await waitFor(() => expect(mockWriteText).toHaveBeenLastCalledWith(link));
+  });
+});
