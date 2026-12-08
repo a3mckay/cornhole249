@@ -1,6 +1,6 @@
 # Euchre Plan — Sport #3
 
-**Status:** Approved 2026-12-08. **PR 1 (groundwork) built and in review**; PR 2 (Euchre) not started.
+**Status:** Approved 2026-12-08. **PR 1 (groundwork) in review (#13). PR 2 (Euchre) built, verified, in review** — waiting on Andrew's copy sign-off (rules page, achievement names, chip text).
 **Last updated:** 2026-12-08
 **Builds on:** `MULTISPORT_MERGE_PLAN.md` (Phase 6) and `ROADMAP.md` (WS-A…G).
 **Trunk:** `origin/main` @ `418c87b` (PR #12). The local `feat/profile-league-type-filter`

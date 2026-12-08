@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { standingsApi, achievementsApi, usersApi } from '../api';
 import { useLeaguePath, useLeague } from '../contexts/LeagueContext';
-import { standingsViews, formatLabel } from '../sports';
+import { standingsViews, formatLabel, sportFormats } from '../sports';
 
 function AchievementModal({ leader, onClose }) {
   if (!leader) return null;
@@ -99,6 +99,8 @@ export default function HallOfFame() {
   const individualApi = individualView === 'players' ? standingsApi.players : standingsApi.oneVone;
   const individualLabel = formatLabel(sport, individualView);
   const pairLabel = formatLabel(sport, '2v2');
+  // The format suffix only helps when the sport has more than one format.
+  const multiFormat = sportFormats(sport).length > 1;
   const [champs, setChamps] = useState({});
   const [goats1v1, setGoats1v1] = useState({ wins: null, winPct: null, gp: null });
   const [goats2v2, setGoats2v2] = useState({ wins: null, winPct: null, gp: null });
@@ -192,7 +194,7 @@ export default function HallOfFame() {
             {team.players.map((p) => p.display_name).join(' & ')}
           </div>
           <div className="text-xs font-ui" style={{ color: 'var(--color-text-secondary)' }}>
-            {team.wins}W–{team.losses}L · {team.win_pct}% · {pairLabel}
+            {team.wins}W–{team.losses}L · {team.win_pct}%{multiFormat ? ` · ${pairLabel}` : ''}
           </div>
         </div>
         <span className="ml-auto text-2xl">👑</span>
