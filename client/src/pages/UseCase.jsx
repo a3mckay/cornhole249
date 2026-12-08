@@ -3,6 +3,7 @@ import { useNavigate, useLocation, useParams } from 'react-router-dom';
 import { leaguesApi } from '../api';
 import { leaguePath } from '../contexts/LeagueContext';
 import { capture } from '../lib/analytics';
+import { getSport } from '../sports';
 
 const USE_CASES = [
   {
@@ -77,7 +78,11 @@ export default function UseCase() {
       </div>
 
       <div className="flex flex-col gap-3">
-        {USE_CASES.map(({ key, icon, label, desc }) => {
+        {USE_CASES.map(({ key, icon, label: baseLabel, desc }) => {
+          // Indoor sports (pool, euchre) aren't played in a backyard.
+          const label = key === 'recurring' && league?.sport && getSport(league.sport).outdoor === false
+            ? 'Recurring league night'
+            : baseLabel;
           const isSelected = selected === key;
           return (
             <button

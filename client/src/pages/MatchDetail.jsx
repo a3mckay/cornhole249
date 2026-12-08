@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { matchesApi, gamesApi } from '../api';
-import { useLeaguePath } from '../contexts/LeagueContext';
+import { useLeaguePath, useLeague } from '../contexts/LeagueContext';
+import EuchreScoreEntry, { EMPTY_EUCHRE, euchreScores, euchreEntryError } from '../components/EuchreScoreEntry';
+import { gameFlourish } from '../lib/euchre';
 import { variantLabel } from '../sports';
 
 // Match detail (ROADMAP WS-G): running score + rack-by-rack log of a best-of-N
@@ -14,6 +16,13 @@ export default function MatchDetail() {
   const { id } = useParams();
   const lp = useLeaguePath();
   const navigate = useNavigate();
+  const { sport } = useLeague();
+  // Euchre games carry a real score (who won + losing team's points); pool
+  // logs racks; everything else logs games.
+  const isEuchre = sport === 'euchre';
+  const unit = sport === 'pool' ? 'rack' : 'game';
+  const Unit = unit[0].toUpperCase() + unit.slice(1);
+  const [euchre, setEuchre] = useState(EMPTY_EUCHRE);
 
   const [match, setMatch] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -43,15 +52,33 @@ export default function MatchDetail() {
     const l = (g.participants || []).find((p) => !p.is_winner && p.balls_remaining != null);
     return l ? l.balls_remaining : null;
   };
+  // Euchre: "10–6", plus 🦨 / 😬 when it applies.
+  const euchreLine = (g) => {
+    const parts = g.participants || [];
+    const w = parts.find((p) => p.is_winner);
+    const l = parts.find((p) => !p.is_winner);
+    if (!w || !l || w.score == null || l.score == null) return null;
+    const flourish = gameFlourish(w.score, l.score, '');
+    return `${w.score}–${l.score}${flourish ? ` · ${flourish.startsWith('🦨') ? '🦨 Skunk' : flourish}` : ''}`;
+  };
+  const canLog = isEuchre ? !euchreEntryError(euchre, {}) : !!winnerSide;
 
   const logRack = async () => {
-    if (!winnerSide) { setError('Pick who won the rack.'); return; }
+    if (isEuchre) {
+      const err = euchreEntryError(euchre, { team1: sideName(match.side1_players), team2: sideName(match.side2_players) });
+      if (err) { setError(err); return; }
+    } else if (!winnerSide) { setError(`Pick who won the ${unit}.`); return; }
     setLogging(true);
     setError('');
     try {
       const s1won = winnerSide === 1;
-      const team1 = (match.side1_players || []).map((p) => ({ user_id: p.id, score: s1won ? 1 : 0 }));
-      const team2 = (match.side2_players || []).map((p) => ({ user_id: p.id, score: s1won ? 0 : 1 }));
+      const ez = isEuchre ? euchreScores(euchre) : null;
+      const team1 = (match.side1_players || []).map((p) => (isEuchre
+        ? { user_id: p.id, score: ez.t1Score, loners: euchre.t1Loners, euchres: euchre.t1Euchres }
+        : { user_id: p.id, score: s1won ? 1 : 0 }));
+      const team2 = (match.side2_players || []).map((p) => (isEuchre
+        ? { user_id: p.id, score: ez.t2Score, loners: euchre.t2Loners, euchres: euchre.t2Euchres }
+        : { user_id: p.id, score: s1won ? 0 : 1 }));
       await gamesApi.create({
         game_type: match.game_type,
         game_variant: match.game_variant || null,
@@ -59,10 +86,10 @@ export default function MatchDetail() {
         team1, team2,
         ...(isEightBall && balls !== '' ? { balls_remaining: parseInt(balls) } : {}),
       });
-      setWinnerSide(null); setBalls('');
+      setWinnerSide(null); setBalls(''); setEuchre(EMPTY_EUCHRE);
       await load();
     } catch (e) {
-      setError(e.response?.data?.error || 'Could not log the rack.');
+      setError(e.response?.data?.error || `Could not log the ${unit}.`);
     } finally {
       setLogging(false);
     }
@@ -104,7 +131,19 @@ export default function MatchDetail() {
       {/* Log a rack (open matches only) */}
       {isOpen && (
         <div className="card mb-4">
-          <div className="text-sm font-ui font-bold mb-2 uppercase tracking-wide" style={{ color: 'var(--color-text-secondary)' }}>Log a rack — who won?</div>
+          {isEuchre ? (
+            <>
+              <div className="text-sm font-ui font-bold mb-2 uppercase tracking-wide" style={{ color: 'var(--color-text-secondary)' }}>Log a game</div>
+              <EuchreScoreEntry
+                team1Name={sideName(match.side1_players)}
+                team2Name={sideName(match.side2_players)}
+                value={euchre}
+                onChange={(v) => { setEuchre(v); setError(''); }}
+              />
+            </>
+          ) : (
+          <>
+          <div className="text-sm font-ui font-bold mb-2 uppercase tracking-wide" style={{ color: 'var(--color-text-secondary)' }}>Log a {unit} — who won?</div>
           <div className="flex gap-2 mb-3">
             {[{ s: 1, players: match.side1_players, accent: 'var(--color-primary)' }, { s: 2, players: match.side2_players, accent: 'var(--color-secondary)' }].map(({ s, players }) => (
               <button key={s} type="button" onClick={() => setWinnerSide(s)}
@@ -121,18 +160,20 @@ export default function MatchDetail() {
                 className="w-full px-3 py-2 rounded-xl border font-ui text-sm" style={{ background: 'var(--color-surface)', borderColor: 'var(--color-border)', color: 'var(--color-text-primary)' }} />
             </div>
           )}
+          </>
+          )}
           {error && <p className="text-sm font-ui p-2 rounded-lg mb-2" style={{ background: '#FEE2E2', color: 'var(--color-danger)' }}>{error}</p>}
-          <button onClick={logRack} disabled={logging || !winnerSide} className="btn btn-primary w-full disabled:opacity-50" style={{ opacity: winnerSide ? 1 : 0.5 }}>
-            {logging ? 'Logging…' : 'Log rack'}
+          <button onClick={logRack} disabled={logging || !canLog} className="btn btn-primary w-full disabled:opacity-50" style={{ opacity: canLog ? 1 : 0.5 }}>
+            {logging ? 'Logging…' : `Log ${unit}`}
           </button>
         </div>
       )}
 
       {/* Rack-by-rack */}
       <div className="card">
-        <div className="text-sm font-ui font-bold mb-3 uppercase tracking-wide" style={{ color: 'var(--color-text-secondary)' }}>Racks</div>
+        <div className="text-sm font-ui font-bold mb-3 uppercase tracking-wide" style={{ color: 'var(--color-text-secondary)' }}>{Unit}s</div>
         {(!match.games || match.games.length === 0) ? (
-          <p className="font-ui text-sm" style={{ color: 'var(--color-text-secondary)' }}>No racks logged yet.</p>
+          <p className="font-ui text-sm" style={{ color: 'var(--color-text-secondary)' }}>No {unit}s logged yet.</p>
         ) : (
           <ol className="space-y-1.5">
             {match.games.map((g, i) => {
@@ -146,6 +187,7 @@ export default function MatchDetail() {
                     <span style={{ color: 'var(--color-text-primary)' }}>🏆 {sideName(winnerPlayers)}</span>
                   </span>
                   {bills != null && <span className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>by {bills} ball{bills === 1 ? '' : 's'}</span>}
+                  {isEuchre && euchreLine(g) && <span className="text-xs font-semibold" style={{ color: 'var(--color-text-secondary)' }}>{euchreLine(g)}</span>}
                 </li>
               );
             })}

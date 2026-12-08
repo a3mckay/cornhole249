@@ -12,15 +12,32 @@ const ACHIEVEMENT_DEFS = [
   { key: 'century',       label: 'Century',          description: 'Played 100 games',                      icon: '💯' },
   { key: 'giant_slayer',  label: 'Giant Slayer',     description: 'Beat a player with 70%+ win rate when you had under 40%', icon: '🗡️' },
   // Score-based sports only (pool earns it in race games, e.g. a 7–0 race).
+  // Skunk sports (euchre) get 🦨 Skunk instead.
   { key: 'shutout',       label: 'Shutout',          description: 'Won a game where the opponent scored 0', icon: '🦾',
-    appliesTo: (sport) => ['points', 'racks'].includes(sport.scoreModel) },
-  { key: 'comeback_kid',  label: 'Comeback Kid',     description: 'Won a game after trailing by 10+ points', icon: '💪' },
+    appliesTo: (sport) => ['points', 'racks'].includes(sport.scoreModel) && !sport.skunk },
+  // Impossible in euchre (games are to 10), so not listed there.
+  { key: 'comeback_kid',  label: 'Comeback Kid',     description: 'Won a game after trailing by 10+ points', icon: '💪',
+    appliesTo: (sport) => sport.key !== 'euchre' },
   { key: 'rain_warrior',  label: 'Rain Warrior',     description: '3+ wins in rainy conditions',            icon: '🌧️',
     appliesTo: (sport) => sport.outdoor !== false },
   { key: 'home_turf',     label: 'Home Turf',        description: '10+ wins at the same venue',             icon: '🏠' },
   { key: 'trash_talker',  label: 'Trash Talker',     description: 'Posted 25+ comments',                    icon: '💬' },
   { key: 'hype_machine',  label: 'Hype Machine',     description: 'Received 50+ comments on your games',   icon: '📣' },
+  // Euchre milestones (EUCHRE_PLAN.md §2.5). Team-based ones go to both partners.
+  { key: 'skunk',         label: 'Skunk',            description: 'Won a game where the other team never scored', icon: '🦨',
+    appliesTo: (sport) => !!sport.skunk },
+  { key: 'lone_wolf',     label: 'Lone Wolf',        description: 'Made 5 loners',                          icon: '🐺',
+    appliesTo: (sport) => sport.key === 'euchre' },
+  { key: 'brick_wall',    label: 'Brick Wall',       description: 'Euchred the callers 25 times',           icon: '🛡️',
+    appliesTo: (sport) => sport.key === 'euchre' },
+  { key: 'ice_water',     label: 'Ice Water',        description: 'Won 3 games by a single point (10–9)',   icon: '😬',
+    appliesTo: (sport) => sport.key === 'euchre' },
 ];
+
+// Euchre milestone thresholds.
+const LONE_WOLF_LONERS = 5;
+const BRICK_WALL_EUCHRES = 25;
+const ICE_WATER_ONE_POINT_WINS = 3;
 
 /**
  * The achievement definitions that apply in a sport, as plain JSON-safe objects
@@ -138,6 +155,24 @@ async function evaluateAchievements(gameId) {
       const realScore = game.game_type !== 'cutthroat' && (p.score || 0) > 1;
       if (realScore && oppRows[0] && parseInt(oppRows[0].total) === 0) {
         if (await awardIfApplicable(userId, 'shutout', leagueId)) awarded.push({ userId, key: 'shutout' });
+        // 🦨 Skunk — the same shutout, in a skunk sport (euchre).
+        if (await awardIfApplicable(userId, 'skunk', leagueId)) awarded.push({ userId, key: 'skunk' });
+      }
+
+      // 😬 Ice Water — 3+ one-point wins (euchre's only one-point game is 10–9).
+      if (applicable.has('ice_water')) {
+        const { rows: closeRows } = await sql`
+          SELECT COUNT(*) as c FROM game_participants gp
+          JOIN games g ON gp.game_id = g.id
+          JOIN (
+            SELECT game_id, team, MAX(score) as s FROM game_participants GROUP BY game_id, team
+          ) opp ON opp.game_id = gp.game_id AND opp.team != gp.team
+          WHERE gp.user_id = ${userId} AND gp.is_winner = 1 AND g.league_id = ${leagueId}
+            AND gp.score - opp.s = 1
+        `.execute(db);
+        if (parseInt(closeRows[0].c) >= ICE_WATER_ONE_POINT_WINS) {
+          if (await awardIfApplicable(userId, 'ice_water', leagueId)) awarded.push({ userId, key: 'ice_water' });
+        }
       }
 
       // giant_slayer: beat a 70%+ win-rate player when you're under 40%
@@ -183,6 +218,22 @@ async function evaluateAchievements(gameId) {
         if (parseInt(venueRows[0].c) >= 10) {
           if (await awardIfApplicable(userId, 'home_turf', leagueId)) awarded.push({ userId, key: 'home_turf' });
         }
+      }
+    }
+
+    // 🐺 Lone Wolf / 🛡️ Brick Wall — the player's team loner / euchre totals
+    // in this league (counts are stored on both partners' rows).
+    if (applicable.has('lone_wolf') || applicable.has('brick_wall')) {
+      const { rows: countRows } = await sql`
+        SELECT SUM(COALESCE(gp.loners, 0)) as loners, SUM(COALESCE(gp.euchres, 0)) as euchres
+        FROM game_participants gp JOIN games g ON gp.game_id = g.id
+        WHERE gp.user_id = ${userId} AND g.league_id = ${leagueId}
+      `.execute(db);
+      if ((parseInt(countRows[0].loners) || 0) >= LONE_WOLF_LONERS) {
+        if (await awardIfApplicable(userId, 'lone_wolf', leagueId)) awarded.push({ userId, key: 'lone_wolf' });
+      }
+      if ((parseInt(countRows[0].euchres) || 0) >= BRICK_WALL_EUCHRES) {
+        if (await awardIfApplicable(userId, 'brick_wall', leagueId)) awarded.push({ userId, key: 'brick_wall' });
       }
     }
 

@@ -3,8 +3,24 @@ import { Link } from 'react-router-dom';
 import WeatherBadge from './WeatherBadge';
 import { variantLabel, getSport, earlyLossNote, sportFormats } from '../sports';
 import { useLeaguePath, useLeague } from '../contexts/LeagueContext';
+import { lonerChip, euchreChip, gameFlourish } from '../lib/euchre';
 
-function TeamDisplay({ players, scoreNode, isWinner }) {
+// Small per-team flourish chips (euchre: 🐺 Loner ×N, 🛡️ Euchred them ×N).
+export function TeamChips({ chips }) {
+  if (!chips || !chips.length) return null;
+  return (
+    <div className="flex flex-wrap gap-1 mt-0.5">
+      {chips.map((c) => (
+        <span key={c} className="px-1.5 py-0.5 rounded-full text-[11px] font-ui font-semibold whitespace-nowrap"
+          style={{ background: 'color-mix(in srgb, var(--color-primary) 10%, transparent)', color: 'var(--color-primary)' }}>
+          {c}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function TeamDisplay({ players, scoreNode, isWinner, chips }) {
   return (
     <div className={`flex items-center gap-2 px-3 py-2 rounded-xl ${isWinner ? 'bg-green-50 border border-green-200' : ''}`}>
       <div className="flex -space-x-2">
@@ -27,6 +43,7 @@ function TeamDisplay({ players, scoreNode, isWinner }) {
             {players.map((p) => p.nickname && `"${p.nickname}"`).filter(Boolean).join(', ')}
           </div>
         )}
+        <TeamChips chips={chips} />
       </div>
       <div className="flex-shrink-0">{scoreNode}</div>
       {isWinner && <span className="text-green-600 text-sm">🏆</span>}
@@ -77,6 +94,16 @@ export default function GameCard({ game }) {
     return null;
   };
 
+  // Euchre flourishes: per-team loner/euchre chips + a whole-game line
+  // (🦨 skunk when the losers scored 0, 😬 nail-biter on 10–9).
+  const isEuchre = sport === 'euchre';
+  const teamChips = (team) => (isEuchre && team[0]
+    ? [lonerChip(team[0].loners || 0), euchreChip(team[0].euchres || 0)].filter(Boolean)
+    : []);
+  const flourish = isEuchre
+    ? gameFlourish(Math.max(t1Score, t2Score), Math.min(t1Score, t2Score), (t1Won ? team2 : team1).map((p) => p.display_name).join(' & '))
+    : null;
+
   const weather = game.weather || (game.weather_json ? JSON.parse(game.weather_json) : null);
 
   return (
@@ -126,12 +153,23 @@ export default function GameCard({ game }) {
 
         {/* Teams */}
         <div className="flex flex-col gap-1.5">
-          <TeamDisplay players={team1} scoreNode={scoreNode(t1Won)} isWinner={t1Won} />
+          <TeamDisplay players={team1} scoreNode={scoreNode(t1Won)} isWinner={t1Won} chips={teamChips(team1)} />
           <div className="text-center text-xs font-ui font-bold" style={{ color: 'var(--color-text-secondary)' }}>
             vs
           </div>
-          <TeamDisplay players={team2} scoreNode={scoreNode(!t1Won)} isWinner={!t1Won} />
+          <TeamDisplay players={team2} scoreNode={scoreNode(!t1Won)} isWinner={!t1Won} chips={teamChips(team2)} />
         </div>
+
+        {flourish && (
+          <div className="flex justify-center mt-2">
+            <span
+              className="px-2.5 py-0.5 rounded-full text-xs font-ui font-bold"
+              style={{ background: 'color-mix(in srgb, var(--color-primary) 12%, transparent)', color: 'var(--color-primary)' }}
+            >
+              {flourish}
+            </span>
+          </div>
+        )}
 
         {earlyLoss && (
           <div className="flex justify-center mt-2">

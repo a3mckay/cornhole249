@@ -20,6 +20,7 @@ const {
 } = require('./templates');
 
 const { getSport, DEFAULT_SPORT, sportFormats, formatLabel } = require('../lib/sports');
+const { isSkunk, isNailBiter } = require('../lib/euchre');
 
 const router = express.Router();
 
@@ -133,8 +134,17 @@ router.get('/game/:id.png', async (req, res) => {
     }
 
     const league = await resolveLeague(db, { id: game.league_id });
+    // Euchre flourish: 🦨 Skunk! (losers on 0) or 😬 Nail-biter (10–9).
+    let flourish = null;
+    if (league.sport === 'euchre') {
+      const win = Math.max(team1[0].score, team2[0].score);
+      const lose = Math.min(team1[0].score, team2[0].score);
+      if (isSkunk(win, lose)) flourish = '🦨 Skunk!';
+      else if (isNailBiter(win, lose)) flourish = '😬 Nail-biter';
+    }
     const data = {
       game_type: game.game_type,
+      flourish,
       // Format chip only when the sport plays more than one format.
       format_badge: sportFormats(league.sport).length > 1 ? game.game_type : null,
       league_name: league.name,

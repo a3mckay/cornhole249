@@ -23,7 +23,8 @@ function MatchCard({ match, onResult, isAdmin }) {
       });
       setEditing(false);
     } catch (e) {
-      alert('Failed to submit result');
+      // Show the server's reason (e.g. euchre score rules) rather than a generic failure.
+      alert(e.response?.data?.error || 'Failed to submit result');
     } finally {
       setSubmitting(false);
     }

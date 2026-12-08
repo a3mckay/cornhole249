@@ -1,7 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const { getDb, sql } = require('../db');
-const { DEFAULT_SPORT } = require('../lib/sports');
+const { DEFAULT_SPORT, getSport } = require('../lib/sports');
 // Per-sport ELO (WS-E): non-cornhole leagues read user_sport_ratings; cornhole
 // keeps reading users.elo_rating (the byte-identical mirror) — the helpers emit
 // the original snippets for cornhole, so those queries are unchanged.
@@ -191,6 +191,8 @@ router.get('/players', async (req, res) => {
     const leagueId = req.leagueId;
     const leagueSport = req.league?.sport || DEFAULT_SPORT;
     const isPool = leagueSport === 'pool';
+    // Skunk sports (euchre) add skunks given / times skunked to each row.
+    const hasSkunk = !!getSport(leagueSport).skunk;
 
     const cacheKey = `${leagueId}:players:${seasonInt ?? ''}:${typeFilter ?? ''}`;
     const cached = getCache(cacheKey);
@@ -205,7 +207,9 @@ router.get('/players', async (req, res) => {
         COUNT(*) - SUM(gp.is_winner) as losses,
         SUM(gp.score) as total_scored,
         SUM(COALESCE(opp.opp_score, 0)) as total_against,
-        SUM(CASE WHEN gp.is_winner = 1 THEN COALESCE(bm.margin, 0) ELSE -COALESCE(bm.margin, 0) END) as ball_diff
+        SUM(CASE WHEN gp.is_winner = 1 THEN COALESCE(bm.margin, 0) ELSE -COALESCE(bm.margin, 0) END) as ball_diff,
+        SUM(CASE WHEN gp.is_winner = 1 AND COALESCE(opp.opp_score, 0) = 0 THEN 1 ELSE 0 END) as skunks,
+        SUM(CASE WHEN gp.is_winner = 0 AND gp.score = 0 THEN 1 ELSE 0 END) as skunked
       FROM game_participants gp
       JOIN games g ON gp.game_id = g.id AND g.league_id = ${leagueId}
         ${seasonInt ? sql`AND g.season = ${seasonInt}` : sql``}
@@ -240,6 +244,7 @@ router.get('/players', async (req, res) => {
           : ((parseInt(r.total_scored) || 0) - (parseInt(r.total_against) || 0)),
         streak: await computeStreak(r.user_id, db, seasonInt, leagueId, typeFilter),
         last5: await computeLast5(r.user_id, db, seasonInt, leagueId, typeFilter),
+        ...(hasSkunk ? { skunks: parseInt(r.skunks) || 0, skunked: parseInt(r.skunked) || 0 } : {}),
       }))
     );
 
@@ -259,6 +264,7 @@ router.get('/2v2', async (req, res) => {
     const leagueId = req.leagueId;
     const variantFilter = variant && variant !== 'all' ? variant : null;
     const isPool = (req.league?.sport || DEFAULT_SPORT) === 'pool';
+    const hasSkunk = !!getSport(req.league?.sport || DEFAULT_SPORT).skunk;
 
     const cacheKey = `${leagueId}:2v2:${seasonInt ?? ''}:${variantFilter ?? ''}`;
     const cached = getCache(cacheKey);
@@ -295,6 +301,7 @@ router.get('/2v2', async (req, res) => {
           key, user_ids: ids,
           players: team.map((p) => ({ user_id: p.user_id, display_name: p.display_name, nickname: p.nickname, avatar_url: p.avatar_url })),
           gp: 0, wins: 0, losses: 0, total_scored: 0, total_against: 0, ball_diff: 0,
+          ...(hasSkunk ? { skunks: 0, skunked: 0 } : {}),
         };
       }
       const won = team[0].is_winner === 1;
@@ -306,6 +313,10 @@ router.get('/2v2', async (req, res) => {
       // Ball differential (8-ball): when you win, +the loser's balls; when you
       // lose, -your own balls. The loser team carries the balls on its rows.
       pairStats[key].ball_diff += won ? (opponent[0].balls_remaining || 0) : -(team[0].balls_remaining || 0);
+      if (hasSkunk) {
+        if (won && (opponent[0].score || 0) === 0) pairStats[key].skunks++;
+        if (!won && (team[0].score || 0) === 0) pairStats[key].skunked++;
+      }
     };
 
     for (const participants of gameMap.values()) {

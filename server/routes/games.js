@@ -7,6 +7,7 @@ const { recalculateAllElosBySport } = require('../lib/elo');
 const { persistSportRatings } = require('../lib/sportRatings');
 const { DEFAULT_SPORT, getSport, allowedGameTypes } = require('../lib/sports');
 const { gameFitsMatch, parseIds } = require('../lib/matches');
+const { validateEuchreResult, toCount } = require('../lib/euchre');
 const { recomputeMatch } = require('../lib/matchSync');
 const { fetchWeatherForGame } = require('./weather');
 const { participantsByGame, latestCommentByGame } = require('../lib/gameHydration');
@@ -246,6 +247,7 @@ router.post('/', requireAuth, async (req, res) => {
     const { rows: sportRows } = await sql`SELECT sport FROM leagues WHERE id = ${req.leagueId}`.execute(db);
     const leagueSport = sportRows[0]?.sport || DEFAULT_SPORT;
     const isPool = leagueSport === 'pool';
+    const isEuchre = leagueSport === 'euchre';
     // Indoor sports (pool, …) skip weather entirely. Treat an undefined flag as
     // outdoor so existing/unknown sports keep fetching weather (cornhole = true).
     const isOutdoor = getSport(leagueSport).outdoor !== false;
@@ -331,6 +333,29 @@ router.post('/', requireAuth, async (req, res) => {
         return res.status(400).json({ error: 'Games cannot end in a tie' });
       }
     }
+
+    // Euchre: winner 10–13, loser 0–9, and optional per-team loner / euchre
+    // counts that must fit inside each team's points (lib/euchre.js). Counts
+    // are team-owned: sent on each partner's entry, stored on both rows.
+    let euchreCounts = null;
+    if (isEuchre) {
+      euchreCounts = {
+        t1: { loners: toCount(team1[0]?.loners), euchres: toCount(team1[0]?.euchres) },
+        t2: { loners: toCount(team2[0]?.loners), euchres: toCount(team2[0]?.euchres) },
+      };
+      const err = validateEuchreResult({
+        t1Score, t2Score,
+        t1Loners: team1[0]?.loners, t1Euchres: team1[0]?.euchres,
+        t2Loners: team2[0]?.loners, t2Euchres: team2[0]?.euchres,
+      });
+      if (err) return res.status(400).json({ error: err });
+    }
+    // Per-team extra columns for the participant rows (empty for other sports,
+    // so their inserts are unchanged). Euchre stores the TEAM score on both
+    // partners' rows, whatever each entry carried.
+    const euchreRow = (team) => (isEuchre
+      ? { loners: euchreCounts[team].loners, euchres: euchreCounts[team].euchres, score: team === 't1' ? t1Score : t2Score }
+      : {});
 
     // team1 always holds the winner for cutthroat; otherwise higher score wins.
     const isTeam1Winner = isCutthroat ? true : (t1Score > t2Score);
@@ -423,6 +448,7 @@ router.post('/', requireAuth, async (req, res) => {
           team2_player_ids: JSON.stringify(t2Ids),
           team1_score: t1Score,
           team2_score: t2Score,
+          ...(isEuchre ? { extras_json: JSON.stringify({ team1: euchreCounts.t1, team2: euchreCounts.t2 }) } : {}),
         })
         .returningAll()
         .executeTakeFirstOrThrow();
@@ -466,6 +492,26 @@ router.post('/', requireAuth, async (req, res) => {
 
       const gameStatus = scoresMatch ? 'official' : 'disputed';
 
+      // Euchre: if this (second) submission left the loner/euchre counts empty
+      // but the first team entered them, keep the first team's counts (in this
+      // submission's team orientation) rather than dropping them.
+      if (isEuchre && scoresMatch && sub.extras_json) {
+        const mine = euchreCounts.t1.loners + euchreCounts.t1.euchres + euchreCounts.t2.loners + euchreCounts.t2.euchres;
+        if (mine === 0) {
+          try {
+            const prev = typeof sub.extras_json === 'string' ? JSON.parse(sub.extras_json) : sub.extras_json;
+            const a = flipped ? prev.team2 : prev.team1;
+            const b = flipped ? prev.team1 : prev.team2;
+            if (a && b) {
+              euchreCounts = {
+                t1: { loners: toCount(a.loners) || 0, euchres: toCount(a.euchres) || 0 },
+                t2: { loners: toCount(b.loners) || 0, euchres: toCount(b.euchres) || 0 },
+              };
+            }
+          } catch (_) { /* malformed → keep this submission's (empty) counts */ }
+        }
+      }
+
       const newGame = await db
         .insertInto('games')
         .values({
@@ -485,10 +531,10 @@ router.post('/', requireAuth, async (req, res) => {
 
       const gameId = newGame.id;
       for (const p of team1) {
-        await db.insertInto('game_participants').values({ game_id: gameId, user_id: p.user_id, team: 1, score: isCutthroat ? 1 : (p.score || 0), is_winner: isTeam1Winner ? 1 : 0, balls_remaining: isTeam1Winner ? null : loserBalls, placement: placementFor(p.user_id) }).execute();
+        await db.insertInto('game_participants').values({ game_id: gameId, user_id: p.user_id, team: 1, score: isCutthroat ? 1 : (p.score || 0), is_winner: isTeam1Winner ? 1 : 0, balls_remaining: isTeam1Winner ? null : loserBalls, placement: placementFor(p.user_id), ...euchreRow('t1') }).execute();
       }
       for (const p of team2) {
-        await db.insertInto('game_participants').values({ game_id: gameId, user_id: p.user_id, team: 2, score: isCutthroat ? 0 : (p.score || 0), is_winner: isTeam1Winner ? 0 : 1, balls_remaining: isTeam1Winner ? loserBalls : null, placement: placementFor(p.user_id) }).execute();
+        await db.insertInto('game_participants').values({ game_id: gameId, user_id: p.user_id, team: 2, score: isCutthroat ? 0 : (p.score || 0), is_winner: isTeam1Winner ? 0 : 1, balls_remaining: isTeam1Winner ? loserBalls : null, placement: placementFor(p.user_id), ...euchreRow('t2') }).execute();
       }
 
       // Remove both matched submissions
@@ -536,10 +582,10 @@ router.post('/', requireAuth, async (req, res) => {
     const gameId = newGame.id;
 
     for (const p of team1) {
-      await db.insertInto('game_participants').values({ game_id: gameId, user_id: p.user_id, team: 1, score: isCutthroat ? 1 : (p.score || 0), is_winner: isTeam1Winner ? 1 : 0, balls_remaining: isTeam1Winner ? null : loserBalls, placement: placementFor(p.user_id) }).execute();
+      await db.insertInto('game_participants').values({ game_id: gameId, user_id: p.user_id, team: 1, score: isCutthroat ? 1 : (p.score || 0), is_winner: isTeam1Winner ? 1 : 0, balls_remaining: isTeam1Winner ? null : loserBalls, placement: placementFor(p.user_id), ...euchreRow('t1') }).execute();
     }
     for (const p of team2) {
-      await db.insertInto('game_participants').values({ game_id: gameId, user_id: p.user_id, team: 2, score: isCutthroat ? 0 : (p.score || 0), is_winner: isTeam1Winner ? 0 : 1, balls_remaining: isTeam1Winner ? loserBalls : null, placement: placementFor(p.user_id) }).execute();
+      await db.insertInto('game_participants').values({ game_id: gameId, user_id: p.user_id, team: 2, score: isCutthroat ? 0 : (p.score || 0), is_winner: isTeam1Winner ? 0 : 1, balls_remaining: isTeam1Winner ? loserBalls : null, placement: placementFor(p.user_id), ...euchreRow('t2') }).execute();
     }
 
     if (gameStatus === 'official') {
@@ -646,8 +692,43 @@ router.patch('/:id', requireAdmin, async (req, res) => {
     const game = await db.selectFrom('games').selectAll().where('id', '=', gameId).executeTakeFirst();
     if (!game) return res.status(404).json({ error: 'Game not found' });
 
-    const { played_at, venue_id, game_type, t1_score, t2_score, balls_remaining, eight_ball_end_condition } = req.body;
+    const {
+      played_at, venue_id, game_type, t1_score, t2_score, balls_remaining, eight_ball_end_condition,
+      // Euchre per-team counts (optional; omitted = unchanged).
+      team1_loners, team1_euchres, team2_loners, team2_euchres,
+    } = req.body;
     const updates = {};
+
+    // The game's league sport decides which score rules apply to an edit.
+    const { rows: editSportRows } = await sql`SELECT sport FROM leagues WHERE id = ${game.league_id}`.execute(db);
+    const editSport = editSportRows[0]?.sport || DEFAULT_SPORT;
+    const isEuchre = editSport === 'euchre';
+
+    // Euchre: validate the edited result (new values merged over the stored
+    // ones) BEFORE writing anything, so a bad edit changes nothing.
+    const countsSent = [team1_loners, team1_euchres, team2_loners, team2_euchres].some((v) => v !== undefined);
+    let euchreEdit = null;
+    if (isEuchre && ((t1_score !== undefined && t2_score !== undefined) || countsSent)) {
+      const { rows: cur } = await sql`
+        SELECT team, MAX(score) AS score, MAX(loners) AS loners, MAX(euchres) AS euchres
+        FROM game_participants WHERE game_id = ${gameId} GROUP BY team
+      `.execute(db);
+      const t1 = cur.find((r) => Number(r.team) === 1) || {};
+      const t2 = cur.find((r) => Number(r.team) === 2) || {};
+      const pick = (sent, stored) => (sent !== undefined ? sent : stored);
+      const merged = {
+        t1Score: t1_score !== undefined && t2_score !== undefined ? parseInt(t1_score) : Number(t1.score),
+        t2Score: t1_score !== undefined && t2_score !== undefined ? parseInt(t2_score) : Number(t2.score),
+        t1Loners: pick(team1_loners, t1.loners), t1Euchres: pick(team1_euchres, t1.euchres),
+        t2Loners: pick(team2_loners, t2.loners), t2Euchres: pick(team2_euchres, t2.euchres),
+      };
+      const err = validateEuchreResult(merged);
+      if (err) return res.status(400).json({ error: err });
+      euchreEdit = {
+        t1: { loners: toCount(merged.t1Loners), euchres: toCount(merged.t1Euchres) },
+        t2: { loners: toCount(merged.t2Loners), euchres: toCount(merged.t2Euchres) },
+      };
+    }
 
     if (played_at !== undefined) updates.played_at = played_at;
     if (venue_id !== undefined) updates.venue_id = venue_id || null;
@@ -713,6 +794,17 @@ router.patch('/:id', requireAdmin, async (req, res) => {
       await updateElosAfterGame(gameId, db);
     }
 
+    // Euchre counts belong to a TEAM (not "the loser"), so a winner flip
+    // leaves them on the right side. Written for both partners' rows.
+    if (euchreEdit && countsSent) {
+      for (const [team, c] of [[1, euchreEdit.t1], [2, euchreEdit.t2]]) {
+        await db.updateTable('game_participants')
+          .set({ loners: c.loners, euchres: c.euchres })
+          .where('game_id', '=', gameId).where('team', '=', team)
+          .execute();
+      }
+    }
+
     // Correct the ball margin (pool 8-ball): balls live on the LOSING row(s); the
     // winner stays null. The margin feeds Elo, so recompute after.
     if (balls_remaining !== undefined && game.game_variant === 'eight_ball') {
@@ -726,9 +818,8 @@ router.patch('/:id', requireAdmin, async (req, res) => {
 
     const updated = await db.selectFrom('games').selectAll().where('id', '=', gameId).executeTakeFirstOrThrow();
 
-    // Indoor sports skip weather (see create path). Resolve from the game's league.
-    const { rows: editSportRows } = await sql`SELECT sport FROM leagues WHERE id = ${game.league_id}`.execute(db);
-    const editIsOutdoor = getSport(editSportRows[0]?.sport || DEFAULT_SPORT).outdoor !== false;
+    // Indoor sports skip weather (see create path).
+    const editIsOutdoor = getSport(editSport).outdoor !== false;
 
     const venueChanged = venue_id !== undefined && (venue_id || null) !== (game.venue_id || null);
     const dateChanged = played_at !== undefined && played_at !== game.played_at;
