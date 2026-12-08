@@ -59,7 +59,7 @@ export default function MatchDetail() {
     const l = parts.find((p) => !p.is_winner);
     if (!w || !l || w.score == null || l.score == null) return null;
     const flourish = gameFlourish(w.score, l.score, '');
-    return `${w.score}–${l.score}${flourish ? ` · ${flourish.startsWith('🦨') ? '🦨 Skunk' : flourish}` : ''}`;
+    return `${w.score}–${l.score}${flourish ? ` · ${flourish}` : ''}`;
   };
   const canLog = isEuchre ? !euchreEntryError(euchre, {}) : !!winnerSide;
 

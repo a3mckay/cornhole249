@@ -126,7 +126,7 @@ export default function EuchreRules() {
             many loners each team made and how many times each team euchred the other.
           </p>
           <div className="grid grid-cols-2 gap-2 font-ui text-sm" style={{ color: 'var(--color-text-primary)' }}>
-            <div>🦨 <strong>Skunk</strong> — the losers never scored</div>
+            <div>🦨 <strong>Skunked!</strong> — the losers never scored</div>
             <div>😬 <strong>Nail-biter</strong> — won 10–9</div>
             <div>🐺 <strong>Loner</strong> — lone hands made</div>
             <div>🛡️ <strong>Euchred them</strong> — stopped the callers</div>

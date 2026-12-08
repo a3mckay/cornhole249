@@ -53,9 +53,13 @@ export const isNailBiter = (winScore, loseScore) => Number(winScore) - Number(lo
 export const lonerChip = (n) => (n > 0 ? `🐺 Loner${n > 1 ? ` ×${n}` : ''}` : null);
 export const euchreChip = (n) => (n > 0 ? `🛡️ Euchred them${n > 1 ? ` ×${n}` : ''}` : null);
 
-/** Whole-game flourish line for a finished euchre game, or null. */
-export function gameFlourish(winScore, loseScore, loserName) {
-  if (isSkunk(winScore, loseScore)) return `🦨 Skunk! ${loserName} didn't score`;
+/**
+ * Whole-game flourish line for a finished euchre game, or null.
+ * (Wording signed off by Andrew 2026-12-08: "🦨 Skunked!", "😬 Nail-biter".)
+ * `loserName` is kept for callers but no longer shown.
+ */
+export function gameFlourish(winScore, loseScore, loserName) { // eslint-disable-line no-unused-vars
+  if (isSkunk(winScore, loseScore)) return '🦨 Skunked!';
   if (isNailBiter(winScore, loseScore)) return '😬 Nail-biter';
   return null;
 }

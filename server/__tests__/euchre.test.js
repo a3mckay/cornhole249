@@ -462,7 +462,7 @@ describe('share image + digest', () => {
     await request(app).get(`/og/game/${g.body.id}.png`);
     const node = renderedNodes.at(-1);
     const text = textOf(node);
-    expect(text).toContain('🦨 Skunk!');
+    expect(text).toContain('🦨 Skunked!');
     expect(text).toContain('Euchre249');
     expect(text).not.toMatch(/\b2v2\b/);
     expect(coloursOf(node)).toContain('#8E1B2C');

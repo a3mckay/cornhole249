@@ -34,7 +34,7 @@ describe('euchre registry + rules (client mirror)', () => {
   });
 
   test('flourish + chip text', () => {
-    expect(gameFlourish(10, 0, 'Sam & Jo')).toBe("🦨 Skunk! Sam & Jo didn't score");
+    expect(gameFlourish(10, 0, 'Sam & Jo')).toBe('🦨 Skunked!');
     expect(gameFlourish(10, 9, 'x')).toBe('😬 Nail-biter');
     expect(gameFlourish(10, 6, 'x')).toBeNull();
     expect(lonerChip(1)).toBe('🐺 Loner');
@@ -60,7 +60,7 @@ describe('EuchreScoreEntry', () => {
     fireEvent.click(screen.getByRole('button', { name: /Andrew & Mike/ }));
     // Default: winners 10, losers 0 → a skunk.
     expect(euchreScores(latest)).toEqual({ t1Score: 10, t2Score: 0 });
-    expect(screen.getByText("🦨 Skunk! Sam & Jo didn't score")).toBeInTheDocument();
+    expect(screen.getByText('🦨 Skunked!')).toBeInTheDocument();
 
     for (let i = 0; i < 6; i++) fireEvent.click(screen.getByLabelText("Increase losing team's points"));
     expect(euchreScores(latest)).toEqual({ t1Score: 10, t2Score: 6 });
@@ -105,7 +105,7 @@ const euchreGame = (s1, s2, c = {}) => ({
 describe('GameCard (euchre)', () => {
   test('a 10–0 shows the skunk line and no 2V2 badge', () => {
     render(<MemoryRouter><GameCard game={euchreGame(10, 0)} /></MemoryRouter>);
-    expect(screen.getByText("🦨 Skunk! Sam & Jo didn't score")).toBeInTheDocument();
+    expect(screen.getByText('🦨 Skunked!')).toBeInTheDocument();
     expect(screen.queryByText('2V2')).not.toBeInTheDocument();
     expect(screen.getByText('10')).toBeInTheDocument();
     expect(screen.getByText('0')).toBeInTheDocument();

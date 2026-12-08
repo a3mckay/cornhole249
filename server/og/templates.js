@@ -463,7 +463,7 @@ function gameCard(game) {
             game.venue || 'Somewhere'
           )
         ),
-        // Whole-game flourish (euchre: 🦨 Skunk! / 😬 Nail-biter), in the
+        // Whole-game flourish (euchre: 🦨 Skunked! / 😬 Nail-biter), in the
         // sport's accent. Indoor sports have no weather, so it takes that slot.
         game.flourish &&
           h(
