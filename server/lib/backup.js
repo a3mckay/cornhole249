@@ -45,14 +45,98 @@ const TABLES = [
   'league_memberships',
   'venues',
   'join_codes',
+  'join_requests',
+  'plan_override_audit',
   'tournaments',
   'tournament_matches',
+  'matches',
   'games',
   'game_participants',
+  'pending_game_submissions',
   'comments',
   'trash_talk',
   'achievements',
+  'user_sport_ratings',
+  'kv_store',
 ];
+
+// Public tables deliberately left out: login sessions are short-lived and hold
+// session secrets, and _migrations is rebuilt by running migrations on restore.
+// Any other table that isn't in TABLES is still backed up (appended at the end)
+// so a new table can't silently go missing from backups.
+const EXCLUDED_TABLES = ['session', '_migrations'];
+
+function quoteIdent(name) {
+  return `"${String(name).replace(/"/g, '""')}"`;
+}
+
+// Primary key columns for each public table, in key order. Not every table has
+// an `id` column (join_codes is keyed by `code`, user_sport_ratings by
+// (user_id, sport)), so ORDER BY id would fail for those.
+async function getPrimaryKeys(pool) {
+  const { rows } = await pool.query(`
+    SELECT tc.table_name, kcu.column_name
+    FROM information_schema.table_constraints tc
+    JOIN information_schema.key_column_usage kcu
+      ON kcu.constraint_name = tc.constraint_name
+     AND kcu.table_schema = tc.table_schema
+     AND kcu.table_name = tc.table_name
+    WHERE tc.constraint_type = 'PRIMARY KEY' AND tc.table_schema = 'public'
+    ORDER BY tc.table_name, kcu.ordinal_position
+  `);
+  const keys = {};
+  for (const { table_name, column_name } of rows) {
+    (keys[table_name] ||= []).push(column_name);
+  }
+  return keys;
+}
+
+async function getPublicTables(pool) {
+  const { rows } = await pool.query(`
+    SELECT table_name FROM information_schema.tables
+    WHERE table_schema = 'public' AND table_type = 'BASE TABLE'
+    ORDER BY table_name
+  `);
+  return rows.map((r) => r.table_name);
+}
+
+/**
+ * Read every table into { tables, skipped }. A table that can't be read is
+ * recorded in `skipped` (with the reason) instead of failing the whole backup.
+ */
+async function dumpTables(pool) {
+  const [existing, primaryKeys] = await Promise.all([getPublicTables(pool), getPrimaryKeys(pool)]);
+  const existingSet = new Set(existing);
+  const extra = existing.filter((t) => !TABLES.includes(t) && !EXCLUDED_TABLES.includes(t));
+  if (extra.length) {
+    console.warn(`[Backup] Tables not in the backup order list, appended at the end: ${extra.join(', ')}`);
+  }
+
+  const tables = {};
+  const skipped = [];
+  for (const table of [...TABLES, ...extra]) {
+    if (!existingSet.has(table)) {
+      // Table may not exist in a migration-in-progress state.
+      skipped.push({ table, reason: 'table does not exist' });
+      tables[table] = [];
+      continue;
+    }
+    const keyCols = primaryKeys[table] || [];
+    const orderBy = keyCols.length ? ` ORDER BY ${keyCols.map(quoteIdent).join(', ')}` : '';
+    try {
+      const { rows } = await pool.query(`SELECT * FROM ${quoteIdent(table)}${orderBy}`);
+      tables[table] = rows;
+    } catch (e) {
+      skipped.push({ table, reason: e.message });
+      tables[table] = [];
+    }
+  }
+
+  for (const { table, reason } of skipped) {
+    console.warn(`[Backup] Skipping table "${table}": ${reason}`);
+  }
+  return { tables, skipped };
+}
 
 async function runBackup() {
   if (!process.env.DATABASE_URL) {
@@ -63,22 +147,13 @@ async function runBackup() {
   const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 
   try {
+    const { tables, skipped } = await dumpTables(pool);
     const dump = {
       version: 1,
       timestamp: new Date().toISOString(),
-      tables: {},
+      tables,
+      skipped,
     };
-
-    for (const table of TABLES) {
-      try {
-        const { rows } = await pool.query(`SELECT * FROM ${table} ORDER BY id`);
-        dump.tables[table] = rows;
-      } catch (e) {
-        // Table may not exist in a migration-in-progress state — skip and note it.
-        console.warn(`[Backup] Skipping table "${table}": ${e.message}`);
-        dump.tables[table] = [];
-      }
-    }
 
     // Ensure backup directory exists
     fs.mkdirSync(BACKUP_DIR, { recursive: true });
@@ -113,12 +188,13 @@ async function runBackup() {
     const totalRows = Object.values(dump.tables).reduce((n, rows) => n + rows.length, 0);
     const sizeKb = Math.round(compressed.length / 1024);
     const elapsed = ((Date.now() - start) / 1000).toFixed(1);
-    console.log(`[Backup] ✓ ${filename} — ${totalRows} rows, ${sizeKb} KB, ${elapsed}s`);
+    const skippedNote = skipped.length ? ` (${skipped.length} table(s) skipped: ${skipped.map((s) => s.table).join(', ')})` : '';
+    console.log(`[Backup] ✓ ${filename} — ${totalRows} rows, ${sizeKb} KB, ${elapsed}s${skippedNote}`);
 
-    return { ok: true, filename, rows: totalRows, sizeKb };
+    return { ok: true, filename, rows: totalRows, sizeKb, skipped: skipped.map((s) => s.table) };
   } finally {
     await pool.end();
   }
 }
 
-module.exports = { runBackup, BACKUP_DIR };
+module.exports = { runBackup, dumpTables, TABLES, EXCLUDED_TABLES, BACKUP_DIR };

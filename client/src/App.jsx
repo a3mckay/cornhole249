@@ -1,4 +1,4 @@
-import React, { useState, useEffect, Suspense, lazy } from 'react';
+import React, { useState, useEffect, Suspense } from 'react';
 import { Routes, Route, Navigate, Link, useLocation, useSearchParams } from 'react-router-dom';
 import { AuthProvider, useAuth } from './hooks/useAuth';
 import { LeagueProvider } from './contexts/LeagueContext';
@@ -8,6 +8,7 @@ import Navbar from './components/Navbar';
 import BottomNav from './components/BottomNav';
 import QRShare from './components/QRShare';
 import InstallBanner from './components/InstallBanner';
+import { lazyWithReload } from './lib/chunkReload';
 
 /** Fires a PostHog $pageview on every route change. Must be rendered inside <BrowserRouter>. */
 function PostHogPageView() {
@@ -34,10 +35,10 @@ const loadStandings   = () => import('./pages/Standings');
 const loadGameDetail  = () => import('./pages/GameDetail');
 const loadMatchNew    = () => import('./pages/MatchNew');
 const loadMatchDetail = () => import('./pages/MatchDetail');
-const Standings   = lazy(loadStandings);
-const GameDetail  = lazy(loadGameDetail);
-const MatchNew    = lazy(loadMatchNew);
-const MatchDetail = lazy(loadMatchDetail);
+const Standings   = lazyWithReload(loadStandings);
+const GameDetail  = lazyWithReload(loadGameDetail);
+const MatchNew    = lazyWithReload(loadMatchNew);
+const MatchDetail = lazyWithReload(loadMatchDetail);
 const PREFETCH_ON_IDLE = [loadGameDetail, loadMatchNew, loadMatchDetail, loadStandings];
 
 function PrefetchChunks() {
@@ -54,39 +55,39 @@ function PrefetchChunks() {
 }
 
 // ── Lazy loaded — split into separate chunks, fetched on first visit ──────────
-const Register      = lazy(() => import('./pages/Register'));
-const Login         = lazy(() => import('./pages/Login'));
-const Players       = lazy(() => import('./pages/Players'));
-const PlayerProfile = lazy(() => import('./pages/PlayerProfile'));
-const Teams         = lazy(() => import('./pages/Teams'));
-const TeamProfile   = lazy(() => import('./pages/TeamProfile'));
-const Stats         = lazy(() => import('./pages/Stats'));
-const Tournaments   = lazy(() => import('./pages/Tournaments'));
-const Odds          = lazy(() => import('./pages/Odds'));
-const HallOfFame    = lazy(() => import('./pages/HallOfFame'));
-const Rules         = lazy(() => import('./pages/Rules'));
-const TrashTalk     = lazy(() => import('./pages/TrashTalk'));
-const Admin         = lazy(() => import('./pages/Admin'));
-const ForgotPassword = lazy(() => import('./pages/ForgotPassword'));
-const ResetPassword  = lazy(() => import('./pages/ResetPassword'));
-const ClaimAccount   = lazy(() => import('./pages/ClaimAccount'));
-const ClaimStub      = lazy(() => import('./pages/ClaimStub'));
-const SetupLogin     = lazy(() => import('./pages/SetupLogin'));
-const VerifyEmail    = lazy(() => import('./pages/VerifyEmail'));
-const Join           = lazy(() => import('./pages/Join'));
-const FindLeague     = lazy(() => import('./pages/FindLeague'));
-const CreateLeague   = lazy(() => import('./pages/CreateLeague'));
-const LeagueWelcome  = lazy(() => import('./pages/LeagueWelcome'));
-const UseCase        = lazy(() => import('./pages/UseCase'));
-const LeagueSettings = lazy(() => import('./pages/LeagueSettings'));
-const Terms   = lazy(() => import('./pages/Terms'));
-const Privacy = lazy(() => import('./pages/Privacy'));
-const Refunds = lazy(() => import('./pages/Refunds'));
-const Cookies = lazy(() => import('./pages/Cookies'));
-const Help               = lazy(() => import('./pages/Help'));
-const HelpArticle        = lazy(() => import('./pages/HelpArticle'));
-const HelpContact        = lazy(() => import('./pages/HelpContact'));
-const DigestUnsubscribe  = lazy(() => import('./pages/DigestUnsubscribe'));
+const Register      = lazyWithReload(() => import('./pages/Register'));
+const Login         = lazyWithReload(() => import('./pages/Login'));
+const Players       = lazyWithReload(() => import('./pages/Players'));
+const PlayerProfile = lazyWithReload(() => import('./pages/PlayerProfile'));
+const Teams         = lazyWithReload(() => import('./pages/Teams'));
+const TeamProfile   = lazyWithReload(() => import('./pages/TeamProfile'));
+const Stats         = lazyWithReload(() => import('./pages/Stats'));
+const Tournaments   = lazyWithReload(() => import('./pages/Tournaments'));
+const Odds          = lazyWithReload(() => import('./pages/Odds'));
+const HallOfFame    = lazyWithReload(() => import('./pages/HallOfFame'));
+const Rules         = lazyWithReload(() => import('./pages/Rules'));
+const TrashTalk     = lazyWithReload(() => import('./pages/TrashTalk'));
+const Admin         = lazyWithReload(() => import('./pages/Admin'));
+const ForgotPassword = lazyWithReload(() => import('./pages/ForgotPassword'));
+const ResetPassword  = lazyWithReload(() => import('./pages/ResetPassword'));
+const ClaimAccount   = lazyWithReload(() => import('./pages/ClaimAccount'));
+const ClaimStub      = lazyWithReload(() => import('./pages/ClaimStub'));
+const SetupLogin     = lazyWithReload(() => import('./pages/SetupLogin'));
+const VerifyEmail    = lazyWithReload(() => import('./pages/VerifyEmail'));
+const Join           = lazyWithReload(() => import('./pages/Join'));
+const FindLeague     = lazyWithReload(() => import('./pages/FindLeague'));
+const CreateLeague   = lazyWithReload(() => import('./pages/CreateLeague'));
+const LeagueWelcome  = lazyWithReload(() => import('./pages/LeagueWelcome'));
+const UseCase        = lazyWithReload(() => import('./pages/UseCase'));
+const LeagueSettings = lazyWithReload(() => import('./pages/LeagueSettings'));
+const Terms   = lazyWithReload(() => import('./pages/Terms'));
+const Privacy = lazyWithReload(() => import('./pages/Privacy'));
+const Refunds = lazyWithReload(() => import('./pages/Refunds'));
+const Cookies = lazyWithReload(() => import('./pages/Cookies'));
+const Help               = lazyWithReload(() => import('./pages/Help'));
+const HelpArticle        = lazyWithReload(() => import('./pages/HelpArticle'));
+const HelpContact        = lazyWithReload(() => import('./pages/HelpContact'));
+const DigestUnsubscribe  = lazyWithReload(() => import('./pages/DigestUnsubscribe'));
 
 // Fallback shown while a lazy chunk is downloading
 function PageSkeleton() {
