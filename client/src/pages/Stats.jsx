@@ -54,6 +54,10 @@ export default function Stats() {
   }, [formats.join(',')]); // eslint-disable-line react-hooks/exhaustive-deps
   const [loading, setLoading] = useState(true);
   const [proGated, setProGated] = useState(false);
+  // Euchre: partnerships' loner / euchre totals (season-filtered).
+  const hasLonersEuchres = !!getSport(sport).lonersEuchres;
+  const [teamCounts, setTeamCounts] = useState([]);
+  const [countSort, setCountSort] = useState('loners'); // 'loners' | 'euchres'
 
   const season = seasonMode === 'current' ? CURRENT_YEAR : undefined;
   const seasonParam = season ? { season } : {};
@@ -87,6 +91,13 @@ export default function Stats() {
     }).finally(() => setLoading(false));
   }, [seasonMode, gameType]);
 
+  // Fetched on its own: the sport (which decides whether it exists) loads async.
+  useEffect(() => {
+    setTeamCounts([]);
+    if (!hasLonersEuchres) return;
+    statsApi.lonersEuchres(seasonParam).catch(() => []).then(setTeamCounts);
+  }, [seasonMode, hasLonersEuchres]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Rivals fetched independently — not season-filtered, but re-fetches on type change
   useEffect(() => {
     setRivals([]);
@@ -106,6 +117,12 @@ export default function Stats() {
     ? streaks.reduce((best, s) => (!best || s.max_win_streak > best.max_win_streak ? s : best), null)
     : null;
   const activeStreaks = [...streaks].sort((a, b) => Math.abs(b.current_streak) - Math.abs(a.current_streak));
+
+  // Partnerships with anything logged, most of the chosen count first.
+  const otherCount = countSort === 'loners' ? 'euchres' : 'loners';
+  const countLeaders = teamCounts
+    .filter((t) => t.loners + t.euchres > 0)
+    .sort((a, b) => b[countSort] - a[countSort] || b[otherCount] - a[otherCount] || a.gp - b.gp);
 
   if (proGated) {
     return (
@@ -287,6 +304,78 @@ export default function Stats() {
               </>
             )}
           </div>
+
+          {/* Loners & Euchres — partnership totals (euchre only) */}
+          {hasLonersEuchres && (
+            <div className="card">
+              <div className="flex items-center justify-between gap-2 mb-1 flex-wrap">
+                <h2 className="font-display text-2xl" style={{ color: 'var(--color-text-primary)' }}>
+                  🐺 Loners & 🛡️ Euchres
+                </h2>
+                <div className="flex rounded-full overflow-hidden border" style={{ borderColor: 'var(--color-border)' }}>
+                  {[{ key: 'loners', label: '🐺 Loners' }, { key: 'euchres', label: '🛡️ Euchres' }].map(({ key, label }) => (
+                    <button
+                      key={key}
+                      onClick={() => setCountSort(key)}
+                      aria-pressed={countSort === key}
+                      className="px-3 py-1 font-ui font-semibold text-xs transition-colors"
+                      style={{
+                        background: countSort === key ? 'var(--color-primary)' : 'var(--color-surface)',
+                        color: countSort === key ? '#fff' : 'var(--color-text-secondary)',
+                      }}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="text-xs font-ui mb-3" style={{ color: 'var(--color-text-secondary)' }}>
+                Partnership totals. Loners = lone hands made · Euchres = times they stopped the callers.
+              </div>
+              {countLeaders.length === 0 ? (
+                <div className="text-sm font-ui" style={{ color: 'var(--color-text-secondary)' }}>
+                  No loners or euchres logged yet. Add them with “+ Add loners & euchres” when you log a game.
+                </div>
+              ) : (
+                <div className="flex flex-col gap-2">
+                  <div className="flex items-center gap-2 text-xs font-ui font-semibold uppercase" style={{ color: 'var(--color-text-secondary)' }}>
+                    <span className="flex-1">Team</span>
+                    <span className="w-10 text-center">🐺</span>
+                    <span className="w-10 text-center">🛡️</span>
+                  </div>
+                  {countLeaders.map((t, i) => {
+                    const [p1, p2] = [...t.players].sort((a, b) => a.user_id - b.user_id);
+                    const name = t.players.map((p) => p.display_name).join(' & ');
+                    return (
+                      <div key={t.key} className="flex items-center gap-2" data-testid="loners-euchres-row">
+                        <span className="font-display text-lg w-5 text-center" style={{ color: 'var(--color-text-secondary)' }}>{i + 1}</span>
+                        <Link to={lp(`teams/${p1.user_id}/${p2.user_id}`)} className="flex items-center gap-2 flex-1 min-w-0 hover:opacity-80">
+                          <span className="flex -space-x-2 shrink-0">
+                            {t.players.map((p) => (
+                              <img key={p.user_id} src={p.avatar_url} alt={p.display_name}
+                                className="w-7 h-7 rounded-full border" style={{ borderColor: 'var(--color-border)', background: 'var(--color-surface)' }}
+                                onError={(e) => { e.target.src = `https://api.dicebear.com/7.x/avataaars/svg?seed=${p.display_name}`; }} />
+                            ))}
+                          </span>
+                          <span className="min-w-0">
+                            <span className="block font-ui font-semibold text-sm leading-tight break-words" style={{ color: 'var(--color-text-primary)' }}>{name}</span>
+                            <span className="block text-xs font-ui" style={{ color: 'var(--color-text-secondary)' }}>{t.gp} GP</span>
+                          </span>
+                        </Link>
+                        {['loners', 'euchres'].map((k) => (
+                          <span key={k} className="w-10 shrink-0 text-center font-display text-xl"
+                            aria-label={`${t[k]} ${k}`}
+                            style={{ color: countSort === k ? 'var(--color-primary)' : 'var(--color-text-secondary)' }}>
+                            {t[k]}
+                          </span>
+                        ))}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* 3. Avg Point Differential */}
           {pointDiff.length > 0 && (

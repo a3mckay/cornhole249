@@ -237,6 +237,7 @@ export const statsApi = {
   venueKings: (params) => api.get(`${leagueBase()}/stats/venue-kings`, { params }).then((r) => r.data),
   eloLeaders: () => api.get(`${leagueBase()}/stats/elo-leaders`).then((r) => r.data),
   weatherPerformers: () => api.get(`${leagueBase()}/stats/weather-performers`).then((r) => r.data),
+  lonersEuchres: (params) => api.get(`${leagueBase()}/stats/loners-euchres`, { params }).then((r) => r.data),
 };
 
 // Cross-sport "house" stats (global — keyed by league owner, not league-scoped).

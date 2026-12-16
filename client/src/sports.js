@@ -66,6 +66,7 @@ export const SPORTS = {
     scoringRules: false,
     raceToTarget: false,
     skunk: true, // 10–0 is a skunk 🦨 (chips, standings column, achievement)
+    lonersEuchres: true, // per-team 🐺 loners / 🛡️ euchres (entry, chips, Stats card)
     houseRules: true, // admins tick their table's house rules
     chrome: {
       navbar: '#2A1418',     // dark oxblood rail
