@@ -73,6 +73,7 @@ const ResetPassword  = lazyWithReload(() => import('./pages/ResetPassword'));
 const ClaimAccount   = lazyWithReload(() => import('./pages/ClaimAccount'));
 const ClaimStub      = lazyWithReload(() => import('./pages/ClaimStub'));
 const SetupLogin     = lazyWithReload(() => import('./pages/SetupLogin'));
+const ChooseName     = lazyWithReload(() => import('./pages/ChooseName'));
 const VerifyEmail    = lazyWithReload(() => import('./pages/VerifyEmail'));
 const Join           = lazyWithReload(() => import('./pages/Join'));
 const FindLeague     = lazyWithReload(() => import('./pages/FindLeague'));
@@ -290,6 +291,7 @@ export default function App() {
             <Route path="/claim-account" element={<PageWrapper><ClaimAccount /></PageWrapper>} />
             <Route path="/claim" element={<PageWrapper><ClaimStub /></PageWrapper>} />
             <Route path="/setup-login" element={<PageWrapper><SetupLogin /></PageWrapper>} />
+            <Route path="/choose-name" element={<PageWrapper><ChooseName /></PageWrapper>} />
             <Route path="/verify-email/:token" element={<PageWrapper><VerifyEmail /></PageWrapper>} />
             <Route path="/join" element={<PageWrapper><Join /></PageWrapper>} />
             <Route path="/join/:code" element={<PageWrapper><Join /></PageWrapper>} />
