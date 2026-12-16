@@ -27,6 +27,7 @@ const passport = require('passport');
 const { Strategy: GoogleStrategy } = require('passport-google-oauth20');
 const bcrypt = require('bcrypt');
 const { runMigrations, getDb, sql } = require('./db');
+const { googleRedirectPath } = require('./lib/authRedirect');
 
 const app = express();
 const PORT = process.env.PORT || 3001;
@@ -240,8 +241,9 @@ app.get('/auth/google/callback', (req, res, next) => {
     req.session.userId = user.id;
     req.session.isAdmin = user.is_admin === 1;
 
-    // New Google users go to league creation unless a specific returnTo was set.
-    const dest = req.session.authRedirect || (user._isNewAccount ? '/leagues/new' : '/');
+    // New Google users choose their name first, then go on to returnTo (or
+    // league creation). returnTo is limited to paths on this site.
+    const dest = googleRedirectPath(user, req.session.authRedirect);
     delete req.session.authRedirect;
     return res.redirect(dest);
   })(req, res, next);

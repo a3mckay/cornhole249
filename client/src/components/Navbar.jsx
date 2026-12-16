@@ -50,6 +50,10 @@ export default function Navbar() {
   const currentLeague = leagues?.find((l) => l.slug === currentSlug);
   const effectivePlan = currentLeague?.plan_override || currentLeague?.plan || 'free';
   const isFree = effectivePlan === 'free';
+  // "Edit profile" opens your own player page. Profiles live inside a league,
+  // so use the one you're viewing if you belong to it, else your first league.
+  const profileSlug = currentLeague?.slug ?? leagues?.[0]?.slug;
+  const editProfilePath = user && profileSlug ? leaguePath(profileSlug, `players/${user.id}?edit=1`) : null;
   const myLeagueRole = currentLeague?.role;
   const canManageCurrentLeague = myLeagueRole === 'owner' || myLeagueRole === 'admin';
   const navigate = useNavigate();
@@ -291,6 +295,15 @@ export default function Navbar() {
 
                     {/* Actions */}
                     <div className="py-1">
+                      {editProfilePath && (
+                        <button
+                          onClick={() => { navigate(editProfilePath); setDropdownOpen(false); }}
+                          className="w-full text-left px-3 py-2 text-sm font-ui hover:bg-amber-50 transition-colors"
+                          style={{ color: 'var(--color-text-primary)' }}
+                        >
+                          ✏️ Edit profile
+                        </button>
+                      )}
                       {canManageCurrentLeague && (
                         <button
                           onClick={() => { navigate(leaguePath(currentSlug, 'settings')); setDropdownOpen(false); }}
@@ -440,10 +453,18 @@ export default function Navbar() {
             {/* Auth in hamburger */}
             <div className="border-t mt-2 pt-2" style={{ borderColor: 'rgba(255,255,255,0.15)' }}>
               {user ? (
+                <>
+                {editProfilePath && (
+                  <button onClick={() => { navigate(editProfilePath); setMenuOpen(false); }}
+                    className="w-full text-left px-4 py-3 rounded-xl text-base font-ui font-semibold text-amber-100/80 hover:bg-white/10 hover:text-white transition-colors">
+                    ✏️ Edit profile
+                  </button>
+                )}
                 <button onClick={() => { handleLogout(); setMenuOpen(false); }}
                   className="w-full text-left px-4 py-3 rounded-xl text-base font-ui font-semibold text-red-300 hover:bg-white/10 transition-colors">
                   Sign out
                 </button>
+                </>
               ) : (
                 <>
                   <NavLink to="/login" onClick={() => setMenuOpen(false)}

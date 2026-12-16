@@ -7,6 +7,9 @@ const { DEFAULT_SPORT } = require('../lib/sports');
 // user_sport_ratings. For cornhole these emit the original `u.elo_rating`.
 const { eloExpr, eloJoin, applySportElo } = require('../lib/sportRatings');
 
+// Matches the Register form's display-name cap; nicknames share it.
+const MAX_NAME_LENGTH = 40;
+
 // GET /api/users
 router.get('/', async (req, res) => {
   try {
@@ -179,11 +182,31 @@ router.patch('/:id', requireAuth, async (req, res) => {
     const updates = {};
 
     if (display_name !== undefined) {
-      if (!display_name.trim()) return res.status(400).json({ error: 'Name cannot be empty' });
-      updates.display_name = display_name.trim();
+      if (typeof display_name !== 'string' || !display_name.trim()) {
+        return res.status(400).json({ error: 'Name cannot be empty' });
+      }
+      const name = display_name.trim();
+      if (name.length > MAX_NAME_LENGTH) {
+        return res.status(400).json({ error: `Name must be ${MAX_NAME_LENGTH} characters or fewer` });
+      }
+      updates.display_name = name;
     }
-    if (nickname !== undefined) updates.nickname = nickname || null;
-    if (avatar_url !== undefined) updates.avatar_url = avatar_url || null;
+    if (nickname !== undefined) {
+      if (nickname !== null && typeof nickname !== 'string') {
+        return res.status(400).json({ error: 'Nickname must be text' });
+      }
+      const nick = (nickname || '').trim();
+      if (nick.length > MAX_NAME_LENGTH) {
+        return res.status(400).json({ error: `Nickname must be ${MAX_NAME_LENGTH} characters or fewer` });
+      }
+      updates.nickname = nick || null;
+    }
+    if (avatar_url !== undefined) {
+      if (avatar_url !== null && typeof avatar_url !== 'string') {
+        return res.status(400).json({ error: 'avatar_url must be a string' });
+      }
+      updates.avatar_url = avatar_url || null;
+    }
     if (handedness !== undefined) {
       if (!['right', 'left'].includes(handedness)) {
         return res.status(400).json({ error: 'handedness must be right or left' });
@@ -198,7 +221,8 @@ router.patch('/:id', requireAuth, async (req, res) => {
       .set(updates)
       .where('id', '=', targetId)
       .returning(['id', 'display_name', 'nickname', 'avatar_url', 'is_admin', 'elo_rating', 'handedness'])
-      .executeTakeFirstOrThrow();
+      .executeTakeFirst();
+    if (!updated) return res.status(404).json({ error: 'User not found' });
 
     res.json(updated);
   } catch (e) {
