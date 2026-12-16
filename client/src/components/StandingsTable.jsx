@@ -1,6 +1,46 @@
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { useLeaguePath } from '../contexts/LeagueContext';
+
+/**
+ * Horizontal scroller with a "more this way →" fade on its right edge. The
+ * fade sits OUTSIDE the scrolling box so it stays on the visible edge; inside
+ * it (the old ::after) it scrolled along with the table and left a dark,
+ * hard-edged band across the middle columns. It hides when nothing is left
+ * to the right: scrolled to the end, or the table fits.
+ */
+function ScrollFade({ className, children }) {
+  const ref = useRef(null);
+  const [moreRight, setMoreRight] = useState(false);
+  const [scrollbar, setScrollbar] = useState(0);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return undefined;
+    const update = () => {
+      setMoreRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 1);
+      // Keep the fade off a classic (non-overlay) scrollbar along the bottom.
+      setScrollbar(Math.max(0, el.offsetHeight - el.clientHeight - el.clientTop * 2));
+    };
+    update();
+    el.addEventListener('scroll', update, { passive: true });
+    window.addEventListener('resize', update);
+    // The table's width changes with its rows (names, nicknames), not just the window.
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(update) : null;
+    if (ro) { ro.observe(el); if (el.firstElementChild) ro.observe(el.firstElementChild); }
+    return () => {
+      el.removeEventListener('scroll', update);
+      window.removeEventListener('resize', update);
+      if (ro) ro.disconnect();
+    };
+  }, []);
+  return (
+    <div className="relative">
+      <div ref={ref} className={`table-scroll-wrapper ${className || ''}`}>{children}</div>
+      <div aria-hidden="true" data-testid="scroll-fade" data-visible={moreRight ? 'true' : 'false'}
+        className="table-scroll-fade" style={{ bottom: scrollbar }} />
+    </div>
+  );
+}
 
 function Last5Dots({ last5 }) {
   const recent = [...last5].slice(0, 5).reverse(); // oldest → left, most recent → right
@@ -91,7 +131,7 @@ export default function StandingsTable({ data, type = '1v1', cutthroat = false, 
   });
 
   return (
-    <div className="chalkboard table-scroll-wrapper">
+    <ScrollFade className="chalkboard">
       <table className="w-full text-sm min-w-[640px]">
         <thead>
           <tr>
@@ -202,7 +242,7 @@ export default function StandingsTable({ data, type = '1v1', cutthroat = false, 
           )}
         </tbody>
       </table>
-    </div>
+    </ScrollFade>
   );
 }
 
