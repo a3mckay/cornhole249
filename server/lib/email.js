@@ -12,8 +12,12 @@
  *
  * If GMAIL_USER or GMAIL_REFRESH_TOKEN is not set, emails are logged to the
  * console instead (safe for local dev without credentials).
+ *
+ * If sends fail with `invalid_grant`, the refresh token was expired or revoked:
+ * mint a new one with `node server/scripts/gmail-token.js`.
  */
 
+const Sentry = require('@sentry/node');
 const { google } = require('googleapis');
 
 const APP_URL = (process.env.APP_URL || 'http://localhost:5173').replace(/\/$/, '');
@@ -66,10 +70,43 @@ async function sendEmail({ to, subject, html, replyTo }) {
   ).toString('base64url');
 
   const gmail = getGmailClient();
-  await gmail.users.messages.send({
-    userId: 'me',
-    requestBody: { raw },
+  try {
+    await gmail.users.messages.send({
+      userId: 'me',
+      requestBody: { raw },
+    });
+  } catch (err) {
+    throw reportSendFailure(err);
+  }
+}
+
+/** Google's answer when the stored refresh token is expired or revoked. */
+function isInvalidGrant(err) {
+  return err?.response?.data?.error === 'invalid_grant' || /invalid_grant/.test(err?.message || '');
+}
+
+/**
+ * Report a failed send to Sentry and return the error to throw.
+ *
+ * Most callers send in the background and only log failures, so a dead token
+ * used to fail every email silently (reset links, join requests, digests)
+ * until someone complained. One Sentry issue per cause makes it alert once.
+ * The recipient is left out of the report (PII).
+ */
+function reportSendFailure(err) {
+  const reason = isInvalidGrant(err)
+    ? 'invalid_grant'
+    : String(err?.response?.data?.error || err?.code || 'unknown');
+  const message = reason === 'invalid_grant'
+    ? 'Gmail refresh token is expired or revoked (invalid_grant). Mint a new one with ' +
+      '`node server/scripts/gmail-token.js` and update GMAIL_REFRESH_TOKEN in Railway.'
+    : `Gmail send failed: ${err?.message || err}`;
+  const out = new Error(message, { cause: err });
+  Sentry.captureException(out, {
+    tags: { area: 'email', email_failure: reason },
+    fingerprint: ['gmail-send', reason],
   });
+  return out;
 }
 
 /**
