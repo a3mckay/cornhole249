@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { validateEuchreResult, gameFlourish, lonerChip, euchreChip, HOUSE_RULES } from '../lib/euchre';
-import EuchreScoreEntry, { EMPTY_EUCHRE, euchreScores, euchreEntryError } from '../components/EuchreScoreEntry';
+import EuchreScoreEntry, { EMPTY_EUCHRE, euchreScores, euchreEntryError, acceptScoreInput } from '../components/EuchreScoreEntry';
 import GameCard from '../components/GameCard';
 import StandingsTable from '../components/StandingsTable';
 import { SPORTS, standingsViews, formatLabel } from '../sports';
@@ -51,8 +51,10 @@ function Harness({ onValue }) {
   return <EuchreScoreEntry team1Name="Andrew & Mike" team2Name="Sam & Jo" value={v} onChange={setV} />;
 }
 
+const type = (label, value) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+
 describe('EuchreScoreEntry', () => {
-  test('pick the winner, step the losers’ points, see a skunk then a result', () => {
+  test('pick the winner, type the losers’ points, see a skunk then a result', () => {
     let latest;
     render(<Harness onValue={(v) => { latest = v; }} />);
     expect(euchreEntryError(latest, {})).toMatch(/Pick the winning team/);
@@ -62,16 +64,71 @@ describe('EuchreScoreEntry', () => {
     expect(euchreScores(latest)).toEqual({ t1Score: 10, t2Score: 0 });
     expect(screen.getByText('🦨 Skunked!')).toBeInTheDocument();
 
-    for (let i = 0; i < 6; i++) fireEvent.click(screen.getByLabelText("Increase losing team's points"));
+    // No stepping: type the number straight in.
+    type("Losing team's points", '6');
     expect(euchreScores(latest)).toEqual({ t1Score: 10, t2Score: 6 });
+    expect(screen.getByLabelText("Losing team's points")).toHaveValue('6');
     expect(screen.queryByText(/Skunk/)).not.toBeInTheDocument();
     expect(euchreEntryError(latest, {})).toBeNull();
 
-    // Losing points stop at 9; the winning score can't go below 10.
-    for (let i = 0; i < 10; i++) fireEvent.click(screen.getByLabelText("Increase losing team's points"));
-    expect(latest.loserPoints).toBe(9);
-    expect(screen.getByLabelText('Decrease winning score')).toBeDisabled();
+    type("Losing team's points", '9');
+    type('Winning score', '12');
+    expect(euchreScores(latest)).toEqual({ t1Score: 12, t2Score: 9 });
+    expect(euchreEntryError(latest, {})).toBeNull();
+    type('Winning score', '10');
     expect(screen.getByText('😬 Nail-biter')).toBeInTheDocument();
+  });
+
+  test('anything over 13, or not a number, is rejected as it’s typed', () => {
+    let latest;
+    render(<Harness onValue={(v) => { latest = v; }} />);
+    fireEvent.click(screen.getByRole('button', { name: /Andrew & Mike/ }));
+    const winBox = screen.getByLabelText('Winning score');
+
+    type('Winning score', '13');
+    expect(latest.winnerPoints).toBe(13);
+    type('Winning score', '14');
+    expect(latest.winnerPoints).toBe(13);
+    expect(winBox).toHaveValue('13');
+    type('Winning score', '130');
+    type('Winning score', '99');
+    type('Winning score', '1a');
+    type('Winning score', '-1');
+    type('Winning score', '1.5');
+    expect(latest.winnerPoints).toBe(13);
+    expect(winBox).toHaveValue('13');
+
+    type("Losing team's points", '20');
+    expect(latest.loserPoints).toBe(0);
+    expect(screen.getByLabelText("Losing team's points")).toHaveValue('0');
+  });
+
+  test('blank, too-low and too-high boxes say what’s wrong (and block saving)', () => {
+    let latest;
+    render(<Harness onValue={(v) => { latest = v; }} />);
+    fireEvent.click(screen.getByRole('button', { name: /Andrew & Mike/ }));
+
+    type("Losing team's points", '');
+    expect(screen.getByLabelText("Losing team's points")).toHaveValue('');
+    expect(euchreEntryError(latest, {})).toBe("Enter the losing team's points");
+    type("Losing team's points", '4');
+
+    type('Winning score', '');
+    expect(euchreEntryError(latest, {})).toBe('Enter the winning score');
+    // Typing 12 goes through "1" first — allowed, it just isn't saveable yet.
+    type('Winning score', '1');
+    expect(screen.getByRole('alert')).toHaveTextContent('The winning team must reach 10');
+    type('Winning score', '12');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+    // ≤ 13 gets in, but the losers can't finish on 10+ — and the picked winner
+    // can't end up below the losers.
+    type("Losing team's points", '11');
+    expect(latest.loserPoints).toBe(11);
+    expect(screen.getByRole('alert')).toHaveTextContent('The losing team must finish on 9 or fewer');
+    type('Winning score', '9');
+    type("Losing team's points", '10');
+    expect(euchreEntryError(latest, {})).toBe('The winning team must reach 10');
   });
 
   test('optional loners / euchres, with a friendly error when they don’t add up', () => {
@@ -79,13 +136,32 @@ describe('EuchreScoreEntry', () => {
     render(<Harness onValue={(v) => { latest = v; }} />);
     fireEvent.click(screen.getByRole('button', { name: /Sam & Jo/ })); // Sam & Jo win, Andrew & Mike on 0
     fireEvent.click(screen.getByText('+ Add loners & euchres (optional)'));
-    fireEvent.click(screen.getByLabelText('Increase Andrew & Mike euchres'));
+    type('Andrew & Mike euchres', '1');
     expect(latest.t1Euchres).toBe(1);
     expect(screen.getByRole('alert')).toHaveTextContent('Andrew & Mike: 0 loners and 1 euchre are worth at least 2 points, but they finished on 0');
-    fireEvent.click(screen.getByLabelText('Increase Sam & Jo loners'));
-    fireEvent.click(screen.getByLabelText('Decrease Andrew & Mike euchres'));
+    type('Sam & Jo loners', '1');
+    // Clearing a count box means none (0) — no error, and the box stays blank.
+    type('Andrew & Mike euchres', '');
+    expect(latest.t1Euchres).toBe(0);
+    expect(screen.getByLabelText('Andrew & Mike euchres')).toHaveValue('');
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(latest.t2Loners).toBe(1);
+    type('Sam & Jo loners', '14');
+    expect(latest.t2Loners).toBe(1);
+  });
+});
+
+describe('acceptScoreInput', () => {
+  test('keeps digits up to 13, rejects the rest', () => {
+    expect(acceptScoreInput('0')).toBe('0');
+    expect(acceptScoreInput('13')).toBe('13');
+    expect(acceptScoreInput('07')).toBe('7');
+    expect(acceptScoreInput('')).toBe('');
+    expect(acceptScoreInput('14')).toBeNull();
+    expect(acceptScoreInput('100')).toBeNull();
+    expect(acceptScoreInput('-1')).toBeNull();
+    expect(acceptScoreInput('e')).toBeNull();
+    expect(acceptScoreInput('2.5')).toBeNull();
   });
 });
 
