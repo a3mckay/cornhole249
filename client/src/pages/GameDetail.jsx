@@ -10,7 +10,7 @@ import { variantLabel, getSport, earlyLossNote, EIGHT_BALL_END_CONDITIONS, sport
 import { useLeaguePath, useLeague } from '../contexts/LeagueContext';
 import { lonerChip, euchreChip, gameFlourish, validateEuchreResult } from '../lib/euchre';
 import { TeamChips } from '../components/GameCard';
-import { Stepper } from '../components/EuchreScoreEntry';
+import { ScoreInput, acceptScoreInput } from '../components/EuchreScoreEntry';
 
 export default function GameDetail() {
   const { id } = useParams();
@@ -433,9 +433,14 @@ export default function GameDetail() {
                   {teamLabel(team1)} Score
                 </label>
                 <input
-                  type="number" min="0" max="99"
+                  {...(isEuchre ? { type: 'text', inputMode: 'numeric', pattern: '[0-9]*' } : { type: 'number', min: '0', max: '99' })}
+                  aria-label={`${teamLabel(team1)} score`}
                   value={editFields.t1_score}
-                  onChange={(e) => setEditFields((f) => ({ ...f, t1_score: e.target.value }))}
+                  onChange={(e) => {
+                    // Euchre scores are typed 0–13: reject anything higher.
+                    const v = isEuchre ? acceptScoreInput(e.target.value) : e.target.value;
+                    if (v !== null) setEditFields((f) => ({ ...f, t1_score: v }));
+                  }}
                   className="w-full px-3 py-2 rounded-xl border font-ui text-center text-xl font-bold"
                   style={{ background: 'var(--color-surface)', borderColor: 'var(--color-border)', color: 'var(--color-primary)' }}
                 />
@@ -445,9 +450,14 @@ export default function GameDetail() {
                   {teamLabel(team2)} Score
                 </label>
                 <input
-                  type="number" min="0" max="99"
+                  {...(isEuchre ? { type: 'text', inputMode: 'numeric', pattern: '[0-9]*' } : { type: 'number', min: '0', max: '99' })}
+                  aria-label={`${teamLabel(team2)} score`}
                   value={editFields.t2_score}
-                  onChange={(e) => setEditFields((f) => ({ ...f, t2_score: e.target.value }))}
+                  onChange={(e) => {
+                    // Euchre scores are typed 0–13: reject anything higher.
+                    const v = isEuchre ? acceptScoreInput(e.target.value) : e.target.value;
+                    if (v !== null) setEditFields((f) => ({ ...f, t2_score: v }));
+                  }}
                   className="w-full px-3 py-2 rounded-xl border font-ui text-center text-xl font-bold"
                   style={{ background: 'var(--color-surface)', borderColor: 'var(--color-border)', color: 'var(--color-secondary)' }}
                 />
@@ -464,12 +474,12 @@ export default function GameDetail() {
                     <div className="flex items-center gap-x-5 gap-y-2 flex-wrap">
                       <div className="flex items-center gap-2">
                         <span className="text-sm font-ui w-[5.75rem] whitespace-nowrap" style={{ color: 'var(--color-text-secondary)' }}>🐺 Loners</span>
-                        <Stepper size="sm" value={Number(editFields[t.lk]) || 0} min={0} max={13} label={`${teamLabel(t.team)} loners`}
+                        <ScoreInput size="sm" value={Number(editFields[t.lk]) || 0} emptyValue={0} label={`${teamLabel(t.team)} loners`}
                           onChange={(n) => setEditFields((f) => ({ ...f, [t.lk]: n }))} />
                       </div>
                       <div className="flex items-center gap-2">
                         <span className="text-sm font-ui w-[5.75rem] whitespace-nowrap" style={{ color: 'var(--color-text-secondary)' }}>🛡️ Euchres</span>
-                        <Stepper size="sm" value={Number(editFields[t.ek]) || 0} min={0} max={6} label={`${teamLabel(t.team)} euchres`}
+                        <ScoreInput size="sm" value={Number(editFields[t.ek]) || 0} emptyValue={0} label={`${teamLabel(t.team)} euchres`}
                           onChange={(n) => setEditFields((f) => ({ ...f, [t.ek]: n }))} />
                       </div>
                     </div>

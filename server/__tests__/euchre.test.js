@@ -426,6 +426,54 @@ describe('standings + profile', () => {
   });
 });
 
+describe('stats: partnership loners & euchres', () => {
+  test('totals per partnership, each game counted once per team (not per partner)', async () => {
+    const a = await agentAs(1);
+    await a.post(`${EU}/games`).send(eg(10, 0, { l1: 2, e1: 1 }));
+    await a.post(`${EU}/games`).send(eg(4, 10, { e1: 2, l2: 1 }));
+    await a.post(`${EU}/games`).send(eg(10, 8));
+    // A third partnership (Alice & Erin) with nothing logged still gets a row.
+    await a.post(`${EU}/games`).send({
+      game_type: '2v2',
+      team1: [1, 5].map((id) => ({ user_id: id, score: 10 })),
+      team2: [3, 4].map((id) => ({ user_id: id, score: 3, euchres: 1 })),
+    });
+    const res = await request(app).get(`${EU}/stats/loners-euchres`);
+    expect(res.status).toBe(200);
+    const byKey = Object.fromEntries(res.body.map((r) => [r.key, r]));
+    expect(byKey['1-2']).toMatchObject({ user_ids: [1, 2], gp: 3, loners: 2, euchres: 3 });
+    expect(byKey['3-4']).toMatchObject({ user_ids: [3, 4], gp: 4, loners: 1, euchres: 1 });
+    expect(byKey['1-5']).toMatchObject({ gp: 1, loners: 0, euchres: 0 });
+    expect(byKey['1-2'].players.map((p) => p.display_name).sort()).toEqual(['Alice', 'Bob']);
+    // Most loners first.
+    expect(res.body.map((r) => r.key)).toEqual(['1-2', '3-4', '1-5']);
+  });
+
+  test('honors the season filter', async () => {
+    const a = await agentAs(1);
+    const { body: g } = await a.post(`${EU}/games`).send(eg(10, 2, { l1: 1 }));
+    rawTestDb.prepare('UPDATE games SET season = 2020 WHERE id = ?').run(g.id);
+    await a.post(`${EU}/games`).send(eg(10, 5, { e1: 2 }));
+    const thisYear = new Date().getFullYear();
+    const now = await request(app).get(`${EU}/stats/loners-euchres?season=${thisYear}`);
+    expect(now.body.find((r) => r.key === '1-2')).toMatchObject({ gp: 1, loners: 0, euchres: 2 });
+    const all = await request(app).get(`${EU}/stats/loners-euchres`);
+    expect(all.body.find((r) => r.key === '1-2')).toMatchObject({ gp: 2, loners: 1, euchres: 2 });
+  });
+
+  test('empty for sports without loners / euchres', async () => {
+    const a = await agentAs(1);
+    await a.post('/api/l/cornhole249/games').send({
+      game_type: '2v2',
+      team1: [1, 2].map((id) => ({ user_id: id, score: 21 })),
+      team2: [3, 4].map((id) => ({ user_id: id, score: 5 })),
+    });
+    const res = await request(app).get('/api/l/cornhole249/stats/loners-euchres');
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual([]);
+  });
+});
+
 describe('house rules', () => {
   test('admins can tick known rules on a euchre league', async () => {
     const owner = await agentAs(1);

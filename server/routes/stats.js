@@ -544,4 +544,54 @@ router.get('/weather-performers', async (req, res) => {
   }
 });
 
+// GET /api/stats/loners-euchres?season=YYYY
+// Euchre partnerships' 🐺 loners and 🛡️ euchres totals. The counts are
+// team-owned and written to both partners' rows, so each game is read once per
+// team (MAX over the team's rows, never SUM). Empty for sports without them.
+router.get('/loners-euchres', async (req, res) => {
+  try {
+    if (!getSport(req.league?.sport || DEFAULT_SPORT).lonersEuchres) return res.json([]);
+    const db = getDb();
+    const seasonInt = req.query.season ? parseInt(req.query.season) : null;
+    const { rows } = await sql`
+      SELECT gp.game_id, gp.team, gp.user_id, gp.loners, gp.euchres,
+             u.display_name, u.nickname, u.avatar_url
+      FROM game_participants gp
+      JOIN games g ON gp.game_id = g.id
+      JOIN users u ON gp.user_id = u.id
+      WHERE g.game_type = '2v2' AND g.league_id = ${req.leagueId}
+        ${seasonInt ? sql`AND g.season = ${seasonInt}` : sql``}
+      ORDER BY gp.game_id, gp.team, gp.user_id
+    `.execute(db);
+
+    const teamsByGame = new Map(); // `${game_id}:${team}` → rows
+    for (const r of rows) {
+      const k = `${r.game_id}:${r.team}`;
+      if (!teamsByGame.has(k)) teamsByGame.set(k, []);
+      teamsByGame.get(k).push(r);
+    }
+    const pairs = {};
+    for (const team of teamsByGame.values()) {
+      if (team.length !== 2) continue;
+      const ids = team.map((p) => p.user_id).sort((a, b) => a - b);
+      const key = ids.join('-');
+      if (!pairs[key]) {
+        pairs[key] = {
+          key, user_ids: ids,
+          players: team.map((p) => ({ user_id: p.user_id, display_name: p.display_name, nickname: p.nickname, avatar_url: p.avatar_url })),
+          gp: 0, loners: 0, euchres: 0,
+        };
+      }
+      pairs[key].gp++;
+      pairs[key].loners += Math.max(...team.map((p) => p.loners || 0));
+      pairs[key].euchres += Math.max(...team.map((p) => p.euchres || 0));
+    }
+    res.json(Object.values(pairs).sort(
+      (a, b) => b.loners - a.loners || b.euchres - a.euchres || a.gp - b.gp
+    ));
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
 module.exports = router;

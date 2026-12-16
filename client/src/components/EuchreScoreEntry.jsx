@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
 import { TARGET, MAX_WIN, MAX_LOSE, validateEuchreResult, gameFlourish } from '../lib/euchre';
 
-// Euchre result entry (EUCHRE_PLAN.md §2.4): tap the winning team, set the
-// losing team's points (0–9), and the winning score defaults to 10 (bump to
+// Euchre result entry (EUCHRE_PLAN.md §2.4): tap the winning team, type the
+// losing team's points (0–9), and the winning score defaults to 10 (type
 // 11–13 after a late march or loner). Loners / euchres per team are optional.
+// Every box is typed, not stepped; anything above 13 is rejected as it's typed.
 //
 // value = { winner: 'team1'|'team2'|null, loserPoints, winnerPoints,
 //           t1Loners, t1Euchres, t2Loners, t2Euchres }
@@ -27,26 +28,61 @@ export function euchreScores(v) {
 export function euchreEntryError(v, names) {
   const scores = euchreScores(v);
   if (!scores) return 'Pick the winning team';
+  // Typed boxes can be blank, or put the picked winner below the losers —
+  // check against the pick before the generic rules (which only see scores).
+  if (v.loserPoints === '' || v.loserPoints == null) return "Enter the losing team's points";
+  if (v.winnerPoints === '' || v.winnerPoints == null) return 'Enter the winning score';
+  if (v.winnerPoints < TARGET) return `The winning team must reach ${TARGET}`;
+  if (v.loserPoints > MAX_LOSE) return `The losing team must finish on ${MAX_LOSE} or fewer`;
   return validateEuchreResult({
     ...scores,
     t1Loners: v.t1Loners, t1Euchres: v.t1Euchres, t2Loners: v.t2Loners, t2Euchres: v.t2Euchres,
   }, names);
 }
 
-export function Stepper({ value, onChange, min, max, label, size = 'lg' }) {
+/**
+ * What a score box keeps when someone types `raw`: the cleaned digits ('' when
+ * cleared), or null to reject the keystroke (not digits, or above `max`).
+ */
+export function acceptScoreInput(raw, max = MAX_WIN) {
+  const s = String(raw).trim();
+  if (!/^\d*$/.test(s)) return null;
+  if (s === '') return '';
+  const n = Number(s);
+  return n > max ? null : String(n); // String(n) drops leading zeros: "07" → "7"
+}
+
+/**
+ * Type-in number box for a euchre score or count. Anything that isn't digits,
+ * or is above `max`, is rejected: the box keeps its previous value. A cleared
+ * box reports `emptyValue` ('' for scores, so a missing score is flagged; 0
+ * for the optional counts) but stays blank while the person types.
+ */
+export function ScoreInput({ value, onChange, max = MAX_WIN, label, emptyValue = '', size = 'lg' }) {
   const big = size === 'lg';
-  const btn = `${big ? 'w-11 h-11 text-2xl' : 'w-8 h-8 text-lg'} rounded-full border-2 font-display flex items-center justify-center transition-opacity disabled:opacity-30`;
+  const fromValue = value === '' || value == null ? '' : String(value);
+  const [draft, setDraft] = useState(fromValue);
+  // Follow the parent when it changes the value itself (e.g. a reset).
+  const draftValue = draft === '' ? emptyValue : Number(draft);
+  const shown = draftValue === value ? draft : fromValue;
   return (
-    <div className="flex items-center gap-3" role="group" aria-label={label}>
-      <button type="button" aria-label={`Decrease ${label}`} className={btn}
-        style={{ borderColor: 'var(--color-border)', color: 'var(--color-text-primary)', background: 'var(--color-surface)' }}
-        disabled={value <= min} onClick={() => onChange(Math.max(min, value - 1))}>−</button>
-      <span className={`font-display tabular-nums text-center ${big ? 'text-4xl w-12' : 'text-xl w-7'}`}
-        style={{ color: 'var(--color-text-primary)' }} aria-live="polite">{value}</span>
-      <button type="button" aria-label={`Increase ${label}`} className={btn}
-        style={{ borderColor: 'var(--color-border)', color: 'var(--color-text-primary)', background: 'var(--color-surface)' }}
-        disabled={value >= max} onClick={() => onChange(Math.min(max, value + 1))}>+</button>
-    </div>
+    <input
+      type="text"
+      inputMode="numeric"
+      pattern="[0-9]*"
+      autoComplete="off"
+      aria-label={label}
+      value={shown}
+      onFocus={(e) => e.target.select()}
+      onChange={(e) => {
+        const next = acceptScoreInput(e.target.value, max);
+        if (next === null) return;
+        setDraft(next);
+        onChange(next === '' ? emptyValue : Number(next));
+      }}
+      className={`font-display tabular-nums text-center rounded-xl border-2 ${big ? 'text-4xl w-20 h-14' : 'text-xl w-14 h-10'}`}
+      style={{ borderColor: 'var(--color-border)', color: 'var(--color-text-primary)', background: 'var(--color-surface)' }}
+    />
   );
 }
 
@@ -92,7 +128,7 @@ export default function EuchreScoreEntry({ team1Name, team2Name, value, onChange
               {loserName} finished with
             </div>
             <div className="flex items-center justify-between gap-3 flex-wrap">
-              <Stepper value={value.loserPoints} min={0} max={MAX_LOSE} label="losing team's points"
+              <ScoreInput value={value.loserPoints} label="Losing team's points"
                 onChange={(n) => set({ loserPoints: n })} />
               <span className="text-xs font-ui" style={{ color: 'var(--color-text-secondary)' }}>points (0–{MAX_LOSE})</span>
             </div>
@@ -104,10 +140,10 @@ export default function EuchreScoreEntry({ team1Name, team2Name, value, onChange
               {winnerName}'s final score
             </div>
             <div className="flex items-center justify-between gap-3 flex-wrap">
-              <Stepper value={value.winnerPoints} min={TARGET} max={MAX_WIN} label="winning score"
+              <ScoreInput value={value.winnerPoints} label="Winning score"
                 onChange={(n) => set({ winnerPoints: n })} />
               <span className="text-xs font-ui max-w-[11rem]" style={{ color: 'var(--color-text-secondary)' }}>
-                Usually {TARGET}. Went past it with a late march or loner? Bump it up (max {MAX_WIN}).
+                Usually {TARGET}. Went past it with a late march or loner? Type it in (max {MAX_WIN}).
               </span>
             </div>
           </div>
@@ -136,11 +172,11 @@ export default function EuchreScoreEntry({ team1Name, team2Name, value, onChange
                   <div className="flex items-center gap-x-5 gap-y-2 flex-wrap">
                     <div className="flex items-center gap-2">
                       <span className="text-sm font-ui w-[5.75rem] whitespace-nowrap" style={{ color: 'var(--color-text-secondary)' }}>🐺 Loners</span>
-                      <Stepper size="sm" value={value[t.lk]} min={0} max={MAX_WIN} label={`${t.name} loners`} onChange={(n) => set({ [t.lk]: n })} />
+                      <ScoreInput size="sm" value={value[t.lk]} emptyValue={0} label={`${t.name} loners`} onChange={(n) => set({ [t.lk]: n })} />
                     </div>
                     <div className="flex items-center gap-2">
                       <span className="text-sm font-ui w-[5.75rem] whitespace-nowrap" style={{ color: 'var(--color-text-secondary)' }}>🛡️ Euchres</span>
-                      <Stepper size="sm" value={value[t.ek]} min={0} max={6} label={`${t.name} euchres`} onChange={(n) => set({ [t.ek]: n })} />
+                      <ScoreInput size="sm" value={value[t.ek]} emptyValue={0} label={`${t.name} euchres`} onChange={(n) => set({ [t.ek]: n })} />
                     </div>
                   </div>
                 </div>

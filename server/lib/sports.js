@@ -121,6 +121,7 @@ const SPORTS = {
     scoringRules: false,
     raceToTarget: false,
     skunk: true, // a 10–0 shutout is a "skunk" (replaces the Shutout achievement)
+    lonersEuchres: true, // per-team 🐺 loners / 🛡️ euchres logged with each game
     variants: null,
     marginFn(winnerRow, loserRow /* , game */) {
       return pointMarginMultiplier(
