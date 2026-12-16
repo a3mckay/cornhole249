@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { useParams, useNavigate, Link } from 'react-router-dom';
+import { useParams, useNavigate, Link, useSearchParams } from 'react-router-dom';
 import { usersApi, achievementsApi, statsApi, standingsApi, gamesApi, authApi } from '../api';
 import { useAuth } from '../hooks/useAuth';
 import {
@@ -21,7 +21,9 @@ export default function PlayerProfile() {
   const { sport, slug, leagueName } = useLeague();
   // Partners-only sports have a single format, so the All/1v1/2v2 filter hides.
   const formats = sportFormats(sport);
-  const { user: currentUser } = useAuth();
+  const { user: currentUser, setUser, loading: authLoading } = useAuth();
+  // ?edit=1 (from the account menu's "Edit profile") opens the editor on load.
+  const [searchParams, setSearchParams] = useSearchParams();
   const [player, setPlayer] = useState(null);
   const [achievements, setAchievements] = useState([]);
   const [weatherStats, setWeatherStats] = useState([]);
@@ -98,6 +100,16 @@ export default function PlayerProfile() {
     });
   }, [player, allUsers]);
 
+  // Open the editor once the player has loaded, then drop ?edit=1 so a
+  // refresh or Back doesn't keep reopening it.
+  useEffect(() => {
+    if (!player || authLoading || searchParams.get('edit') !== '1') return;
+    if (canEdit) openEdit();
+    const next = new URLSearchParams(searchParams);
+    next.delete('edit');
+    setSearchParams(next, { replace: true });
+  }, [player, authLoading, searchParams]);
+
   const openEdit = () => {
     setEditFields({
       display_name: player.display_name,
@@ -137,6 +149,16 @@ export default function PlayerProfile() {
       if (avatarPreview) payload.avatar_url = avatarPreview;
       const updated = await usersApi.update(id, payload);
       setPlayer((p) => ({ ...p, ...updated }));
+      // Keep the navbar's name/photo in step with your own profile.
+      if (isOwn) {
+        setUser((u) => u && ({
+          ...u,
+          display_name: updated.display_name,
+          nickname: updated.nickname,
+          avatar_url: updated.avatar_url,
+          handedness: updated.handedness,
+        }));
+      }
       setEditing(false);
     } catch (err) {
       setEditError(err.response?.data?.error || 'Failed to save');
@@ -308,6 +330,7 @@ export default function PlayerProfile() {
                 <input
                   type="text"
                   value={editFields.display_name}
+                  maxLength={40}
                   onChange={(e) => setEditFields((f) => ({ ...f, display_name: e.target.value }))}
                   className="w-full px-3 py-2 rounded-xl border font-ui text-sm"
                   style={{ background: 'var(--color-surface)', borderColor: 'var(--color-border)', color: 'var(--color-text-primary)' }}
@@ -320,6 +343,7 @@ export default function PlayerProfile() {
                 <input
                   type="text"
                   value={editFields.nickname}
+                  maxLength={40}
                   onChange={(e) => setEditFields((f) => ({ ...f, nickname: e.target.value }))}
                   placeholder='e.g. "The Corninator"'
                   className="w-full px-3 py-2 rounded-xl border font-ui text-sm"
