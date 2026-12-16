@@ -54,7 +54,7 @@ function Last5Dots({ last5 }) {
         <div
           key={i}
           className="w-3 h-3 rounded-full"
-          style={{ background: result === 'W' ? '#16a34a' : '#dc2626' }}
+          style={{ background: result === 'W' ? 'var(--color-win)' : 'var(--color-loss)' }}
           title={result}
         />
       ))}
@@ -254,7 +254,7 @@ function StreakBadge({ streak }) {
   return (
     <span
       className={`inline-block px-2 py-0.5 rounded-full text-xs font-ui font-bold ${isPulsing ? 'streak-pulse' : ''}`}
-      style={{ background: isWin ? '#16a34a' : '#dc2626', color: 'white' }}
+      style={{ background: isWin ? 'var(--color-win)' : 'var(--color-loss)', color: 'white' }}
     >
       {streak}
     </span>

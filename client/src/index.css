@@ -15,6 +15,10 @@
   --color-border: #C8B89A;
   --color-navbar: #4A3728;
   --color-chalkboard: #2D4A28;
+  /* Win / loss results (streak badges, Last 5 dots). Same in every sport:
+     a sport's accent (crimson for euchre) never stands in for "won". */
+  --color-win: #16a34a;
+  --color-loss: #dc2626;
 }
 
 * {

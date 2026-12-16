@@ -260,7 +260,7 @@ export default function Stats() {
                       <div className="flex-1">
                         <span className="font-ui font-semibold" style={{ color: 'var(--color-text-primary)' }}>{topWinStreak.display_name}</span>
                       </div>
-                      <span className="font-display text-2xl" style={{ color: 'var(--color-primary)' }}>
+                      <span className="font-display text-2xl" style={{ color: 'var(--color-win)' }}>
                         🔥 {topWinStreak.max_win_streak}
                       </span>
                     </Link>
@@ -287,7 +287,7 @@ export default function Stats() {
                           <span
                             className="font-ui font-bold text-sm px-2 py-0.5 rounded-full"
                             style={{
-                              background: isWin ? 'var(--color-primary)' : 'var(--color-danger)',
+                              background: isWin ? 'var(--color-win)' : 'var(--color-loss)',
                               color: '#fff',
                             }}
                           >
