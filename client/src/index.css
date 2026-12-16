@@ -179,19 +179,24 @@ body::before {
   animation-play-state: paused;
 }
 
-/* Scrollable table fade */
+/* Scrollable table + "more to the right" fade (ScrollFade in StandingsTable).
+   The fade is a sibling of the scroller, not a child: a child (the old
+   ::after) scrolls with the table and leaves a band across the middle. */
 .table-scroll-wrapper {
   overflow-x: auto;
-  position: relative;
 }
-.table-scroll-wrapper::after {
-  content: '';
+.table-scroll-fade {
   position: absolute;
   top: 0; right: 0; bottom: 0;
   width: 40px;
   background: linear-gradient(to right, transparent, var(--color-chalkboard));
   pointer-events: none;
   border-radius: 0 12px 12px 0;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+.table-scroll-fade[data-visible="true"] {
+  opacity: 1;
 }
 
 /* Weather badges */

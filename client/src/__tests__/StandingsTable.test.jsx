@@ -97,3 +97,44 @@ describe('StandingsTable', () => {
     expect(screen.getByText(/No standings data yet/i)).toBeInTheDocument();
   });
 });
+
+describe('StandingsTable scroll fade', () => {
+  // jsdom has no layout, so give the scroller the sizes a phone would.
+  const layout = (el, { scrollWidth, clientWidth, scrollLeft = 0 }) => {
+    Object.defineProperty(el, 'scrollWidth', { configurable: true, value: scrollWidth });
+    Object.defineProperty(el, 'clientWidth', { configurable: true, value: clientWidth });
+    el.scrollLeft = scrollLeft;
+  };
+
+  test('the fade sits outside the scrolling box, so it can’t scroll into the middle of the table', () => {
+    renderTable();
+    const fade = screen.getByTestId('scroll-fade');
+    const scroller = screen.getByRole('table').parentElement;
+    expect(scroller).toHaveClass('table-scroll-wrapper');
+    expect(scroller.contains(fade)).toBe(false);
+    expect(fade.parentElement).toBe(scroller.parentElement);
+  });
+
+  test('shows while more columns are off to the right; hides at the end or when the table fits', () => {
+    renderTable();
+    const fade = screen.getByTestId('scroll-fade');
+    const scroller = screen.getByRole('table').parentElement;
+
+    layout(scroller, { scrollWidth: 660, clientWidth: 380 });
+    fireEvent.scroll(scroller);
+    expect(fade).toHaveAttribute('data-visible', 'true');
+
+    layout(scroller, { scrollWidth: 660, clientWidth: 380, scrollLeft: 280 });
+    fireEvent.scroll(scroller);
+    expect(fade).toHaveAttribute('data-visible', 'false');
+
+    layout(scroller, { scrollWidth: 660, clientWidth: 380, scrollLeft: 120 });
+    fireEvent.scroll(scroller);
+    expect(fade).toHaveAttribute('data-visible', 'true');
+
+    // A wide window: everything fits, so no fade over the last column.
+    layout(scroller, { scrollWidth: 1000, clientWidth: 1000 });
+    fireEvent(window, new Event('resize'));
+    expect(fade).toHaveAttribute('data-visible', 'false');
+  });
+});
