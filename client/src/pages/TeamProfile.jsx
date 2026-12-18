@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { useParams, Link } from 'react-router-dom';
+import { useParams, Link, useLocation } from 'react-router-dom';
 import { standingsApi } from '../api';
 import {
   LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer,
@@ -10,6 +10,8 @@ import { useLeaguePath } from '../contexts/LeagueContext';
 export default function TeamProfile() {
   const { p1, p2 } = useParams();
   const lp = useLeaguePath();
+  // Opened from a doubles standings row → back to that table, else to Teams.
+  const fromStandings = useLocation().state?.from === 'standings';
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -18,6 +20,8 @@ export default function TeamProfile() {
   const [id1, id2] = [parseInt(p1), parseInt(p2)].sort((a, b) => a - b);
 
   useEffect(() => {
+    setLoading(true);
+    setError(null);
     standingsApi.team(id1, id2)
       .then(setData)
       .catch((e) => setError(e.response?.data?.error || 'Team not found'))
@@ -28,13 +32,17 @@ export default function TeamProfile() {
   if (error) return <div className="text-center py-20 font-ui" style={{ color: 'var(--color-danger)' }}>{error}</div>;
   if (!data) return null;
 
-  const { players, overall, seasons, history, recent_games, h2h } = data;
+  const { players, overall, seasons, history, recent_games, h2h, euchre } = data;
   const [pl1, pl2] = players;
 
   return (
     <div className="max-w-4xl mx-auto">
-      <Link to={lp('teams')} className="text-sm font-ui hover:underline mb-4 block" style={{ color: 'var(--color-text-secondary)' }}>
-        ← Teams
+      <Link
+        to={fromStandings ? lp('standings?type=2v2') : lp('teams')}
+        className="text-sm font-ui hover:underline mb-4 block"
+        style={{ color: 'var(--color-text-secondary)' }}
+      >
+        ← {fromStandings ? 'Standings' : 'Teams'}
       </Link>
 
       {/* Header */}
@@ -86,6 +94,27 @@ export default function TeamProfile() {
             </div>
           </div>
         </div>
+
+        {/* Euchre: the partnership's skunks, loners and euchres */}
+        {euchre && (
+          <div className="mt-5 pt-4 border-t" style={{ borderColor: 'var(--color-border)' }}>
+            <h3 className="font-display text-lg mb-3" style={{ color: 'var(--color-text-primary)' }}>♠️ Euchre</h3>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-sm font-ui">
+              {[
+                { icon: '🦨', label: 'Skunks given', value: euchre.skunks },
+                { icon: '😵', label: 'Times skunked', value: euchre.skunked },
+                { icon: '🐺', label: 'Loners made', value: euchre.loners },
+                { icon: '🛡️', label: 'Euchres', value: euchre.euchres },
+              ].map((stat) => (
+                <div key={stat.label} className="p-2 rounded-xl text-center" style={{ background: 'rgba(0,0,0,0.04)' }}>
+                  <div className="text-lg leading-none mb-1">{stat.icon}</div>
+                  <div className="font-display text-xl" style={{ color: 'var(--color-text-primary)' }}>{stat.value}</div>
+                  <div className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>{stat.label}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
 
       <div className="grid md:grid-cols-2 gap-6 mb-6">
@@ -101,7 +130,7 @@ export default function TeamProfile() {
                 <Line
                   type="monotone"
                   dataKey="cumulative_win_pct"
-                  stroke="#3A6B35"
+                  stroke="var(--color-primary)"
                   strokeWidth={2}
                   dot={false}
                 />
@@ -133,8 +162,8 @@ export default function TeamProfile() {
                         {s.season}
                       </td>
                       <td className="text-center py-2" style={{ color: 'var(--color-text-secondary)' }}>{s.gp}</td>
-                      <td className="text-center py-2" style={{ color: 'var(--color-primary)' }}>{s.wins}</td>
-                      <td className="text-center py-2" style={{ color: 'var(--color-danger)' }}>{s.losses}</td>
+                      <td className="text-center py-2" style={{ color: 'var(--color-win)' }}>{s.wins}</td>
+                      <td className="text-center py-2" style={{ color: 'var(--color-loss)' }}>{s.losses}</td>
                       <td className="text-right py-2" style={{ color: 'var(--color-secondary)' }}>{pct}%</td>
                     </tr>
                   );
@@ -170,8 +199,8 @@ export default function TeamProfile() {
                     </span>
                   </Link>
                   <div className="flex items-center gap-3 text-sm font-ui">
-                    <span style={{ color: 'var(--color-primary)' }}>{matchup.wins}W</span>
-                    <span style={{ color: 'var(--color-danger)' }}>{matchup.losses}L</span>
+                    <span style={{ color: 'var(--color-win)' }}>{matchup.wins}W</span>
+                    <span style={{ color: 'var(--color-loss)' }}>{matchup.losses}L</span>
                     <span className="font-semibold" style={{ color: 'var(--color-secondary)' }}>{pct}%</span>
                     <span className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>({matchup.gp}G)</span>
                   </div>

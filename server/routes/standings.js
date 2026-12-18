@@ -428,14 +428,17 @@ router.get('/team/:p1/:p2', async (req, res) => {
     const seasonInt = season ? parseInt(season) : null;
 
     const leagueId = req.leagueId;
+    const sportCfg = getSport(req.league?.sport || DEFAULT_SPORT);
+    const isPool = sportCfg.key === 'pool';
+    const seasonCond = seasonInt ? sql`AND g.season = ${seasonInt}` : sql``;
     const { rows: teamGames } = await sql`
       SELECT g.id as game_id, g.played_at, g.season, g.venue_id, g.weather_json,
-             gp1.team, gp1.score, gp1.is_winner
+             gp1.team, gp1.score, gp1.is_winner, gp1.balls_remaining, gp1.loners, gp1.euchres
       FROM games g
       JOIN game_participants gp1 ON gp1.game_id = g.id AND gp1.user_id = ${p1}
       JOIN game_participants gp2 ON gp2.game_id = g.id AND gp2.user_id = ${p2} AND gp2.team = gp1.team
       WHERE g.game_type = '2v2' AND g.league_id = ${leagueId}
-      ${seasonInt ? sql`AND g.season = ${seasonInt}` : sql``}
+      ${seasonCond}
       ORDER BY g.played_at ASC
     `.execute(db);
 
@@ -443,13 +446,42 @@ router.get('/team/:p1/:p2', async (req, res) => {
     const wins = teamGames.filter((g) => g.is_winner === 1).length;
     const losses = gp - wins;
 
-    let totalFor = 0, totalAgainst = 0;
+    // Every opponent row for the team's games in one query (was two per game).
+    const { rows: oppRows } = await sql`
+      SELECT gp.game_id, gp.user_id, gp.score, gp.balls_remaining, u.display_name, u.avatar_url
+      FROM game_participants gp
+      JOIN users u ON u.id = gp.user_id
+      JOIN games g ON g.id = gp.game_id
+      JOIN game_participants gp1 ON gp1.game_id = gp.game_id AND gp1.user_id = ${p1}
+      JOIN game_participants gp2 ON gp2.game_id = gp.game_id AND gp2.user_id = ${p2} AND gp2.team = gp1.team
+      WHERE gp.team != gp1.team AND g.game_type = '2v2' AND g.league_id = ${leagueId}
+      ${seasonCond}
+      ORDER BY gp.game_id, gp.user_id
+    `.execute(db);
+    const oppByGame = new Map();
+    for (const r of oppRows) {
+      if (!oppByGame.has(r.game_id)) oppByGame.set(r.game_id, []);
+      oppByGame.get(r.game_id).push(r);
+    }
+
+    // +/- matches the team's row on the standings: points for minus points
+    // against, or in pool the ball differential (a win: + the losers' balls
+    // left; a loss: - our own). Euchre also counts skunks either way, and the
+    // team's loners / euchres (team-owned, so read once per game off p1's row).
+    let totalFor = 0, totalAgainst = 0, ballDiff = 0;
+    let skunks = 0, skunked = 0, loners = 0, euchres = 0;
     for (const g of teamGames) {
-      const { rows: oppRows } = await sql`
-        SELECT MAX(score) as s FROM game_participants WHERE game_id = ${g.game_id} AND team != ${g.team}
-      `.execute(db);
+      const opps = oppByGame.get(g.game_id) || [];
+      const oppScore = Math.max(0, ...opps.map((o) => o.score || 0));
+      const oppBalls = Math.max(0, ...opps.map((o) => o.balls_remaining || 0));
+      const won = g.is_winner === 1;
       totalFor += g.score || 0;
-      totalAgainst += oppRows[0]?.s || 0;
+      totalAgainst += oppScore;
+      ballDiff += won ? oppBalls : -(g.balls_remaining || 0);
+      if (won && oppScore === 0) skunks++;
+      if (!won && (g.score || 0) === 0) skunked++;
+      loners += g.loners || 0;
+      euchres += g.euchres || 0;
     }
 
     const seasonMap = {};
@@ -499,12 +531,8 @@ router.get('/team/:p1/:p2', async (req, res) => {
 
     const h2hMap = {};
     for (const g of teamGames) {
-      const { rows: opponents } = await sql`
-        SELECT gp.user_id, u.display_name, u.avatar_url
-        FROM game_participants gp JOIN users u ON u.id = gp.user_id
-        WHERE gp.game_id = ${g.game_id} AND gp.team != ${g.team}
-        ORDER BY gp.user_id
-      `.execute(db);
+      const opponents = (oppByGame.get(g.game_id) || [])
+        .map(({ user_id, display_name, avatar_url }) => ({ user_id, display_name, avatar_url }));
       if (opponents.length < 2) continue;
       const key = opponents.map((o) => o.user_id).sort((a, b) => a - b).join('-');
       if (!h2hMap[key]) h2hMap[key] = { opponents, gp: 0, wins: 0, losses: 0 };
@@ -516,7 +544,14 @@ router.get('/team/:p1/:p2', async (req, res) => {
 
     res.json({
       players: [u1, u2],
-      overall: { gp, wins, losses, win_pct: gp > 0 ? Math.round((wins / gp) * 1000) / 10 : 0, plus_minus: totalFor - totalAgainst, best_streak: bestStreak, worst_streak: worstStreak },
+      overall: {
+        gp, wins, losses,
+        win_pct: gp > 0 ? Math.round((wins / gp) * 1000) / 10 : 0,
+        plus_minus: isPool ? ballDiff : totalFor - totalAgainst,
+        best_streak: bestStreak, worst_streak: worstStreak,
+        ...(sportCfg.skunk ? { skunks, skunked } : {}),
+      },
+      ...(sportCfg.lonersEuchres ? { euchre: { skunks, skunked, loners, euchres } } : {}),
       seasons, history, recent_games: recentGames, h2h,
     });
   } catch (e) {

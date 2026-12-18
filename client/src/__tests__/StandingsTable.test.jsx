@@ -138,3 +138,35 @@ describe('StandingsTable scroll fade', () => {
     expect(fade).toHaveAttribute('data-visible', 'false');
   });
 });
+
+describe('StandingsTable doubles rows', () => {
+  const pl = (id, name) => ({ user_id: id, display_name: name, avatar_url: `/${id}.png` });
+  const pairs = [
+    // Players listed high id first: the link still goes low → high.
+    { key: '2-7', user_ids: [2, 7], players: [pl(7, 'Mike'), pl(2, 'Andrew')], gp: 4, wins: 3, losses: 1, pts: 6, win_pct: 75, plus_minus: 9, streak: 'W2', last5: ['W', 'W'] },
+    { key: '3-4', user_ids: [3, 4], players: [pl(3, 'Sam'), pl(4, 'Jo')], gp: 4, wins: 1, losses: 3, pts: 2, win_pct: 25, plus_minus: -9, streak: 'L1', last5: ['L'] },
+  ];
+
+  test('each team is one link to its team page', () => {
+    render(
+      <MemoryRouter>
+        <StandingsTable data={pairs} type="2v2" />
+      </MemoryRouter>
+    );
+    const links = screen.getAllByRole('link');
+    expect(links).toHaveLength(2);
+    expect(links[0]).toHaveAttribute('href', '/teams/2/7');
+    expect(links[0]).toHaveTextContent('Mike&Andrew');
+    expect(links[1]).toHaveAttribute('href', '/teams/3/4');
+  });
+
+  test('falls back to the players when the row has no user_ids', () => {
+    const [{ user_ids, ...row }] = pairs;
+    render(
+      <MemoryRouter>
+        <StandingsTable data={[row]} type="2v2" />
+      </MemoryRouter>
+    );
+    expect(screen.getByRole('link')).toHaveAttribute('href', '/teams/2/7');
+  });
+});
