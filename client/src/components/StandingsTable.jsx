@@ -181,11 +181,17 @@ export default function StandingsTable({ data, type = '1v1', cutthroat = false, 
                       {isTopThree && i === 0 && <span>👑</span>}
                     </Link>
                   ) : (
-                    <div className="flex items-center gap-1">
+                    // The whole pair opens the team's page, as a name opens a
+                    // player's (each partner's profile is linked from there).
+                    <Link
+                      to={teamPath(lp, row)}
+                      state={{ from: 'standings' }}
+                      className="flex items-center gap-1 hover:opacity-80"
+                    >
                       {row.players?.map((p, pi) => (
                         <React.Fragment key={p.user_id}>
                           {pi > 0 && <span className="opacity-50 text-xs mx-0.5">&</span>}
-                          <Link to={lp(`players/${p.user_id}`)} className="flex items-center gap-1 hover:opacity-80">
+                          <span className="flex items-center gap-1">
                             <img
                               src={p.avatar_url}
                               alt={p.display_name}
@@ -193,10 +199,10 @@ export default function StandingsTable({ data, type = '1v1', cutthroat = false, 
                               onError={(e) => { e.target.src = `https://api.dicebear.com/7.x/avataaars/svg?seed=${p.display_name}`; }}
                             />
                             <span className="text-sm font-semibold">{p.display_name}</span>
-                          </Link>
+                          </span>
                         </React.Fragment>
                       ))}
-                    </div>
+                    </Link>
                   )}
                 </td>
                 <td className="px-3 py-2 tabular-nums">{row.gp}</td>
@@ -259,6 +265,12 @@ function StreakBadge({ streak }) {
       {streak}
     </span>
   );
+}
+
+/** League path of a pair row's team page; the ids go low → high, as the route expects. */
+function teamPath(lp, row) {
+  const ids = (row.user_ids || row.players?.map((p) => p.user_id) || []).slice().sort((a, b) => a - b);
+  return lp(`teams/${ids[0]}/${ids[1]}`);
 }
 
 function parseStreak(streak) {
