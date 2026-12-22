@@ -553,54 +553,65 @@ router.post('/', requireAuth, async (req, res) => {
       const newT1 = normalizeIds(t1Ids);
       const newT2 = normalizeIds(t2Ids);
 
+      // Only the other side can confirm a game: never the person who entered it,
+      // nor their partner. `mySide` maps each player to their side in THIS entry.
+      // With every player for themselves, anybody else will do.
+      const fromOtherSide = (sub, mySide) => {
+        if (sub.submitter_user_id === req.session.userId) return false;
+        if (game_type === 'cutthroat' || game_type === 'ffa') return true;
+        const me = mySide.get(req.session.userId);
+        const them = mySide.get(sub.submitter_user_id);
+        return !(me && them && me === them);
+      };
+      // An entry that agrees wins over one that doesn't: the same players often
+      // log several games in one night.
+      const best = (candidates) => candidates.find((c) => c.agrees) || candidates[0] || null;
+
       // Stored games compare every player's score, so sides (or who won a
-      // free-for-all) can be entered in any order. It has to be somebody else's
-      // entry, from the other side, and an entry that agrees wins over one that
-      // doesn't: the same players often log several games in one night.
+      // free-for-all) can be entered in any order.
       const storedMatch = () => {
         const everyone = normalizeIds([...t1Ids, ...t2Ids]);
         const mine = new Map(stored.rows.map((r) => [r.user_id, r]));
+        const mySide = new Map(stored.rows.map((r) => [r.user_id, r.team]));
         const candidates = [];
         for (const sub of existing) {
-          if (sub.submitter_user_id === req.session.userId || sub.game_type !== game_type) continue;
+          if (sub.game_type !== game_type || !fromOtherSide(sub, mySide)) continue;
           let theirs;
           try { theirs = JSON.parse(sub.extras_json); } catch (_) { continue; }
           if (!theirs?.rows || normalizeIds(theirs.rows.map((r) => r.user_id)) !== everyone) continue;
-          const me = mine.get(req.session.userId);
-          const them = mine.get(sub.submitter_user_id);
-          if (me && them && sameSide({ game_type }, me, them)) continue;
           // Partners must be the same pairs, whichever side they're on.
           const pairKey = (rows) => [1, 2].map((t) => normalizeIds(rows.filter((r) => r.team === t).map((r) => r.user_id))).sort().join('|');
           if (game_type === '2v2' && pairKey(theirs.rows) !== pairKey(stored.rows)) continue;
           const agrees = theirs.rows.every((r) => mine.get(r.user_id).score === r.score);
           candidates.push({ sub, theirs, agrees });
         }
-        return candidates.find((c) => c.agrees) || candidates[0] || null;
+        return best(candidates);
       };
 
-      let match = stored ? storedMatch() : null;
-      for (const sub of stored ? [] : existing) {
-        const subT1 = normalizeIds(JSON.parse(sub.team1_player_ids || '[]'));
-        const subT2 = normalizeIds(JSON.parse(sub.team2_player_ids || '[]'));
-        if (subT1 === newT1 && subT2 === newT2) {
-          match = { sub, flipped: false };
-          break;
+      const builtInMatch = () => {
+        const mySide = new Map([...t1Ids.map((id) => [id, 1]), ...t2Ids.map((id) => [id, 2])]);
+        const candidates = [];
+        for (const sub of existing) {
+          if (!fromOtherSide(sub, mySide)) continue;
+          const subT1 = normalizeIds(JSON.parse(sub.team1_player_ids || '[]'));
+          const subT2 = normalizeIds(JSON.parse(sub.team2_player_ids || '[]'));
+          const flipped = subT1 === newT2 && subT2 === newT1;
+          if (!flipped && !(subT1 === newT1 && subT2 === newT2)) continue;
+          const agrees = flipped
+            ? (t1Score === sub.team2_score && t2Score === sub.team1_score)
+            : (t1Score === sub.team1_score && t2Score === sub.team2_score);
+          candidates.push({ sub, flipped, agrees });
         }
-        if (subT1 === newT2 && subT2 === newT1) {
-          match = { sub, flipped: true };
-          break;
-        }
-      }
+        return best(candidates);
+      };
 
+      const match = stored ? storedMatch() : builtInMatch();
       if (!match) {
         return res.status(202).json({ pending: true, submission_id: newSub.id, message: 'Submission recorded. Waiting for the other team to submit.' });
       }
 
       // Check if scores agree
-      const { sub, flipped } = match;
-      const scoresMatch = stored ? match.agrees : flipped
-        ? (t1Score === sub.team2_score && t2Score === sub.team1_score)
-        : (t1Score === sub.team1_score && t2Score === sub.team2_score);
+      const { sub, flipped, agrees: scoresMatch } = match;
 
       const gameStatus = scoresMatch ? 'official' : 'disputed';
       if (stored && scoresMatch) {
