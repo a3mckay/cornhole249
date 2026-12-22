@@ -812,7 +812,8 @@ app.use(errorHandler);
               JOIN league_memberships lm ON lm.league_id = l.id AND lm.role = 'owner'
               JOIN users u ON u.id = lm.user_id
               WHERE l.plan = 'pro'
-                AND l.stripe_subscription_started_at IS NOT NULL
+                -- Not on the day someone first subscribes, which matches the date check too
+                AND l.stripe_subscription_started_at < NOW() - INTERVAL '360 days'
                 AND (l.pro_recap_sent_year IS NULL OR l.pro_recap_sent_year < ${thisYear})
                 AND TO_CHAR(l.stripe_subscription_started_at, 'MM-DD')
                     BETWEEN TO_CHAR(NOW() - INTERVAL '1 day', 'MM-DD')
