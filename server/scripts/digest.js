@@ -33,7 +33,8 @@ const { getDb, runMigrations, sql } = require('../db');
 const { isPro }               = require('../lib/plan');
 const { sendDigestEmail }     = require('../lib/email');
 const Anthropic               = require('@anthropic-ai/sdk');
-const { getSport, hasFormat, formatLabel } = require('../lib/sports');
+const { hasFormat, formatLabel, leagueSport } = require('../lib/sports');
+const { loadStoredGames }     = require('../lib/storedGames');
 
 // ── Week-label helper ─────────────────────────────────────────────────────────
 // Digest runs Monday 08:00. "This week" = the 7 days just completed (Mon–Sun).
@@ -129,6 +130,7 @@ function playerLabel(players) {
 
 // ── Process one league ────────────────────────────────────────────────────────
 async function processLeague(league, db, label) {
+  const cfg   = leagueSport(league);
   const since = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
 
   // ── 1. This week's game participants ──────────────────────────────────────
@@ -141,6 +143,7 @@ async function processLeague(league, db, label) {
       gp.team,
       gp.score,
       gp.is_winner,
+      gp.placement,
       u.display_name,
       u.nickname
     FROM game_participants gp
@@ -174,9 +177,19 @@ async function processLeague(league, db, label) {
       nickname:     p.nickname,
       score:        Number(p.score),
       is_winner:    p.is_winner,
+      placement:    p.placement,
     });
   }
   const games = [...gameMap.values()];
+  // Free-for-all: beaten players in finishing order (the runner-up leads).
+  for (const g of games) {
+    if (g.game_type === 'ffa') g.teams[2].sort((a, b) => a.placement - b.placement);
+  }
+  // Stored games: everyone on a side carries the side's score, and in a
+  // free-for-all side 2 is several players, so the best score speaks for it.
+  const sideScore = (side) => (cfg.custom
+    ? Math.max(...side.map((p) => p.score))
+    : side.reduce((s, p) => s + p.score, 0));
 
   // ── 3. Highlights ─────────────────────────────────────────────────────────
   const playerWins  = new Map(); // uid → wins this week
@@ -205,18 +218,20 @@ async function processLeague(league, db, label) {
     }
 
     // Biggest margin
-    const score1  = t1.reduce((s, p) => s + p.score, 0);
-    const score2  = t2.reduce((s, p) => s + p.score, 0);
+    const score1  = sideScore(t1);
+    const score2  = sideScore(t2);
     const margin  = Math.abs(score1 - score2);
     const winners = score1 >= score2 ? t1 : t2;
     const losers  = score1 >= score2 ? t2 : t1;
+    // A close finish is never the "biggest win", and close depends on the game.
+    if (cfg.custom && margin <= cfg.scoring.close) continue;
     if (!biggestMargin || margin > biggestMargin.margin) {
       biggestMargin = {
         margin,
         winScore: Math.max(score1, score2),
         loseScore: Math.min(score1, score2),
         winners,
-        losers,
+        losers:  game.game_type === 'ffa' ? t2.filter((p) => p.placement === 2) : losers,
         played_at: game.played_at,
       };
     }
@@ -308,18 +323,22 @@ async function processLeague(league, db, label) {
 
   // Sections follow the sport: 1v1 + 2v2 normally; a partners-only sport
   // (euchre) gets "Players" (each person, any partner) + "Partnerships".
-  const partnersOnly = !hasFormat(league.sport, '1v1');
-  const [standings1v1, standings2v2] = partnersOnly
+  // A stored game leads with every game, then its first two-sided format.
+  const partnersOnly = !hasFormat(cfg, '1v1');
+  const secondType = hasFormat(cfg, '2v2') || !cfg.custom ? '2v2' : '1v1';
+  const [standings1v1, standings2v2] = cfg.custom
+    ? await Promise.all([standingsFor(null), secondType === '2v2' ? pairStandings() : partnersOnly ? [] : standingsFor('1v1')])
+    : partnersOnly
     ? await Promise.all([standingsFor(null), pairStandings()])
     : await Promise.all([standingsFor('1v1'), standingsFor('2v2')]);
-  const standingsLabels = partnersOnly
-    ? { first: formatLabel(league.sport, 'players'), firstType: 'players', second: formatLabel(league.sport, '2v2'), secondType: '2v2' }
+  const standingsLabels = partnersOnly || cfg.custom
+    ? { first: formatLabel(cfg, 'players'), firstType: 'players', second: formatLabel(cfg, secondType), secondType }
     : { first: formatLabel(league.sport, '1v1'), firstType: null, second: formatLabel(league.sport, '2v2'), secondType: '2v2' };
 
   // ── 5. LLM-generated copy (once per league) ──────────────────────────────
   const { preheader, intro } = await generateLeagueCopy({
     leagueName: league.name,
-    sportName: getSport(league.sport).displayName.toLowerCase(),
+    sportName: cfg.displayName.toLowerCase(),
     games,
     highlights: { streakLeader, biggestMargin, topPlayer, topWins },
     weekLabel:  label,
@@ -370,13 +389,14 @@ async function processLeague(league, db, label) {
 async function main() {
   await runMigrations();
   const db    = getDb();
+  await loadStoredGames(db);
   const label = weekLabel();
 
   console.log(`[digest] Running weekly digest — ${label}`);
 
   // Find all leagues that might be Pro (exclude definitely-free ones with no override)
   const { rows: candidates } = await sql`
-    SELECT id, slug, name, sport, plan, plan_override,
+    SELECT id, slug, name, sport, sport_settings_json, plan, plan_override,
            stripe_subscription_id, stripe_current_period_end
     FROM leagues
     WHERE plan != 'free' OR plan_override IS NOT NULL

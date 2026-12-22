@@ -3,7 +3,7 @@ import { useParams, Link } from 'react-router-dom';
 import { houseApi } from '../api';
 import { useAuth } from '../hooks/useAuth';
 import { leaguePath } from '../contexts/LeagueContext';
-import { getSport, DEFAULT_SPORT, SPORTS } from '../sports';
+import { getSport, DEFAULT_SPORT, useStoredSports } from '../sports';
 
 // Cross-sport "house" landing. /house/:ownerId = all leagues that user owns;
 // your own /house = every league you belong to. Aggregated across every sport.
@@ -15,10 +15,10 @@ import { getSport, DEFAULT_SPORT, SPORTS } from '../sports';
 
 // Emoji + name come from the live sport registry (no hardcoded per-sport map).
 function sportEmoji(s) {
-  return SPORTS[s]?.emoji || '🎯';
+  return getSport(s).emoji;
 }
 function sportLabel(s) {
-  return `${sportEmoji(s)} ${SPORTS[s]?.displayName || (s.charAt(0).toUpperCase() + s.slice(1))}`;
+  return `${sportEmoji(s)} ${getSport(s).displayName}`;
 }
 
 // Identity heuristic: the real name (display_name) always leads — we never show
@@ -134,6 +134,7 @@ export default function House() {
   }, [isOwnHouse, user?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const leagueKey = (leagues || []).map((l) => l.id).sort((a, b) => a - b).join(',');
 
+  useStoredSports(); // names and icons of stored games load separately
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const [loading, setLoading] = useState(true);

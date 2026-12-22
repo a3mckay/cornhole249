@@ -1,24 +1,12 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
 import WeatherBadge from './WeatherBadge';
-import { variantLabel, getSport, earlyLossNote, sportFormats } from '../sports';
+import PlacesList from './PlacesList';
+import { TeamChips } from './TeamChips';
+import { variantLabel, getSport, earlyLossNote, gameTypes, customGame, formatLabel } from '../sports';
 import { useLeaguePath, useLeague } from '../contexts/LeagueContext';
 import { lonerChip, euchreChip, gameFlourish } from '../lib/euchre';
-
-// Small per-team flourish chips (euchre: 🐺 Loner ×N, 🛡️ Euchred them ×N).
-export function TeamChips({ chips }) {
-  if (!chips || !chips.length) return null;
-  return (
-    <div className="flex flex-wrap gap-1 mt-0.5">
-      {chips.map((c) => (
-        <span key={c} className="px-1.5 py-0.5 rounded-full text-[11px] font-ui font-semibold whitespace-nowrap"
-          style={{ background: 'color-mix(in srgb, var(--color-primary) 10%, transparent)', color: 'var(--color-primary)' }}>
-          {c}
-        </span>
-      ))}
-    </div>
-  );
-}
+import { specialLines, statChips } from '../lib/gameScoring';
 
 function TeamDisplay({ players, scoreNode, isWinner, chips }) {
   return (
@@ -97,12 +85,18 @@ export default function GameCard({ game }) {
   // Euchre flourishes: per-team loner/euchre chips + a whole-game line
   // (🦨 skunk when the losers scored 0, 😬 nail-biter on 10–9).
   const isEuchre = sport === 'euchre';
-  const teamChips = (team) => (isEuchre && team[0]
-    ? [lonerChip(team[0].loners || 0), euchreChip(team[0].euchres || 0)].filter(Boolean)
-    : []);
+  // Stored games: extra stats as chips, special results (🦨 skunk) as lines.
+  const stored = customGame(sport);
+  const teamChips = (team) => {
+    if (stored) return statChips(stored, team);
+    return isEuchre && team[0]
+      ? [lonerChip(team[0].loners || 0), euchreChip(team[0].euchres || 0)].filter(Boolean)
+      : [];
+  };
   const flourish = isEuchre
     ? gameFlourish(Math.max(t1Score, t2Score), Math.min(t1Score, t2Score), (t1Won ? team2 : team1).map((p) => p.display_name).join(' & '))
     : null;
+  const flourishes = stored ? specialLines(stored, game.participants || []) : [flourish].filter(Boolean);
 
   const weather = game.weather || (game.weather_json ? JSON.parse(game.weather_json) : null);
 
@@ -118,7 +112,7 @@ export default function GameCard({ game }) {
             {/* Cutthroat's type duplicates the 🔪 variant badge — show only the
                 variant chip for it. */}
             {/* The format badge only helps when the sport plays more than one. */}
-            {game.game_type !== 'cutthroat' && sportFormats(sport).length > 1 && (
+            {game.game_type !== 'cutthroat' && gameTypes(sport).length > 1 && (
               <span
                 className="px-2 py-0.5 rounded-full text-xs font-ui font-bold"
                 style={{
@@ -126,7 +120,7 @@ export default function GameCard({ game }) {
                   color: game.game_type === '1v1' ? '#1E40AF' : '#7E22CE',
                 }}
               >
-                {game.game_type.toUpperCase()}
+                {stored ? formatLabel(sport, game.game_type) : game.game_type.toUpperCase()}
               </span>
             )}
             {variantLabel(game.game_variant) && (
@@ -152,6 +146,9 @@ export default function GameCard({ game }) {
         </div>
 
         {/* Teams */}
+        {game.game_type === 'ffa' ? (
+          <PlacesList participants={game.participants || []} cfg={stored} />
+        ) : (
         <div className="flex flex-col gap-1.5">
           <TeamDisplay players={team1} scoreNode={scoreNode(t1Won)} isWinner={t1Won} chips={teamChips(team1)} />
           <div className="text-center text-xs font-ui font-bold" style={{ color: 'var(--color-text-secondary)' }}>
@@ -159,17 +156,18 @@ export default function GameCard({ game }) {
           </div>
           <TeamDisplay players={team2} scoreNode={scoreNode(!t1Won)} isWinner={!t1Won} chips={teamChips(team2)} />
         </div>
+        )}
 
-        {flourish && (
-          <div className="flex justify-center mt-2">
+        {flourishes.map((line) => (
+          <div key={line} className="flex justify-center mt-2">
             <span
               className="px-2.5 py-0.5 rounded-full text-xs font-ui font-bold"
               style={{ background: 'color-mix(in srgb, var(--color-primary) 12%, transparent)', color: 'var(--color-primary)' }}
             >
-              {flourish}
+              {line}
             </span>
           </div>
-        )}
+        ))}
 
         {earlyLoss && (
           <div className="flex justify-center mt-2">

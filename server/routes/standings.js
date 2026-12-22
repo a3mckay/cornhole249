@@ -1,7 +1,8 @@
 const express = require('express');
 const router = express.Router();
 const { getDb, sql } = require('../db');
-const { DEFAULT_SPORT, getSport } = require('../lib/sports');
+const { DEFAULT_SPORT, getSport, leagueSport: resolveLeagueSport } = require('../lib/sports');
+const { playerStatTotals, attachGameStats } = require('../lib/storedGames');
 // Per-sport ELO (WS-E): non-cornhole leagues read user_sport_ratings; cornhole
 // keeps reading users.elo_rating (the byte-identical mirror) — the helpers emit
 // the original snippets for cornhole, so those queries are unchanged.
@@ -22,6 +23,14 @@ function getCache(key) {
 
 function setCache(key, data) {
   _cache.set(key, { data, exp: Date.now() + CACHE_TTL });
+}
+
+// Stored games add each player's special results and stats to their row, as
+// `stats: { skunk: 4, 'skunk:against': 1, hand29: 1 }`. Built-in sports don't.
+async function withStatTotals(req, rows, filter) {
+  if (!resolveLeagueSport(req.league).custom) return rows;
+  const totals = await playerStatTotals(getDb(), req.leagueId, filter);
+  return rows.map((r) => ({ ...r, stats: totals.get(r.user_id) || {} }));
 }
 
 // ── Streak / last-5 helpers ───────────────────────────────────────────────────
@@ -110,6 +119,8 @@ router.get('/1v1', async (req, res) => {
     // Pool's +/- is BALL differential (the loser's balls-left margin), not the
     // 1–0 win/loss "score" diff. Cornhole keeps point differential.
     const isPool = leagueSport === 'pool';
+    // Stored games keep the singles streak to singles games.
+    const streakType = resolveLeagueSport(req.league).custom ? '1v1' : null;
 
     const cacheKey = `${leagueId}:1v1:${seasonInt ?? ''}:${variantFilter ?? ''}`;
     const cached = getCache(cacheKey);
@@ -144,7 +155,7 @@ router.get('/1v1', async (req, res) => {
       ORDER BY SUM(gp.is_winner) * 2 DESC, SUM(gp.is_winner) * 1.0 / COUNT(*) DESC
     `.execute(db);
 
-    const result = await Promise.all(
+    const base = await Promise.all(
       rows.map(async (r, i) => ({
         rank: i + 1,
         user_id: r.user_id,
@@ -160,11 +171,12 @@ router.get('/1v1', async (req, res) => {
         plus_minus: isPool
           ? (parseInt(r.ball_diff) || 0)
           : ((parseInt(r.total_scored) || 0) - (parseInt(r.total_against) || 0)),
-        streak: await computeStreak(r.user_id, db, seasonInt, leagueId),
-        last5: await computeLast5(r.user_id, db, seasonInt, leagueId),
+        streak: await computeStreak(r.user_id, db, seasonInt, leagueId, streakType),
+        last5: await computeLast5(r.user_id, db, seasonInt, leagueId, streakType),
       }))
     );
 
+    const result = await withStatTotals(req, base, { season: seasonInt, gameType: '1v1' });
     setCache(cacheKey, result);
     res.json(result);
   } catch (e) {
@@ -174,7 +186,7 @@ router.get('/1v1', async (req, res) => {
 
 // ── GET /api/standings/players ───────────────────────────────────────────────
 // Each player's individual record across EVERY game they played in this league
-// — any format, any partner (optional ?type=1v1|2v2|cutthroat narrows it).
+// — any format, any partner (optional ?type=1v1|2v2|cutthroat|ffa narrows it).
 // This is the individual view for partners-only sports (no 1v1 games exist) and
 // the source for the Players page. Row shape matches /1v1 so StandingsTable and
 // PlayerCard render it unchanged.
@@ -187,7 +199,7 @@ router.get('/players', async (req, res) => {
     const db = getDb();
     const { season, type } = req.query;
     const seasonInt = season ? parseInt(season) : null;
-    const typeFilter = ['1v1', '2v2', 'cutthroat'].includes(type) ? type : null;
+    const typeFilter = ['1v1', '2v2', 'cutthroat', 'ffa'].includes(type) ? type : null;
     const leagueId = req.leagueId;
     const leagueSport = req.league?.sport || DEFAULT_SPORT;
     const isPool = leagueSport === 'pool';
@@ -226,7 +238,7 @@ router.get('/players', async (req, res) => {
       ORDER BY SUM(gp.is_winner) * 2 DESC, SUM(gp.is_winner) * 1.0 / COUNT(*) DESC
     `.execute(db);
 
-    const result = await Promise.all(
+    const base = await Promise.all(
       rows.map(async (r, i) => ({
         rank: i + 1,
         user_id: r.user_id,
@@ -248,6 +260,7 @@ router.get('/players', async (req, res) => {
       }))
     );
 
+    const result = await withStatTotals(req, base, { season: seasonInt, gameType: typeFilter });
     setCache(cacheKey, result);
     res.json(result);
   } catch (e) {
@@ -265,6 +278,8 @@ router.get('/2v2', async (req, res) => {
     const variantFilter = variant && variant !== 'all' ? variant : null;
     const isPool = (req.league?.sport || DEFAULT_SPORT) === 'pool';
     const hasSkunk = !!getSport(req.league?.sport || DEFAULT_SPORT).skunk;
+
+    const custom = resolveLeagueSport(req.league).custom ? resolveLeagueSport(req.league) : null;
 
     const cacheKey = `${leagueId}:2v2:${seasonInt ?? ''}:${variantFilter ?? ''}`;
     const cached = getCache(cacheKey);
@@ -291,6 +306,10 @@ router.get('/2v2', async (req, res) => {
       gameMap.get(row.game_id).push(row);
     }
 
+    if (custom) {
+      await attachGameStats(db, [...gameMap].map(([id, participants]) => ({ id, participants })));
+    }
+
     const pairStats = {};
 
     const processTeam = (team, opponent) => {
@@ -302,6 +321,7 @@ router.get('/2v2', async (req, res) => {
           players: team.map((p) => ({ user_id: p.user_id, display_name: p.display_name, nickname: p.nickname, avatar_url: p.avatar_url })),
           gp: 0, wins: 0, losses: 0, total_scored: 0, total_against: 0, ball_diff: 0,
           ...(hasSkunk ? { skunks: 0, skunked: 0 } : {}),
+          ...(custom ? { stats: {} } : {}),
         };
       }
       const won = team[0].is_winner === 1;
@@ -316,6 +336,16 @@ router.get('/2v2', async (req, res) => {
       if (hasSkunk) {
         if (won && (opponent[0].score || 0) === 0) pairStats[key].skunks++;
         if (!won && (team[0].score || 0) === 0) pairStats[key].skunked++;
+      }
+      if (custom) {
+        // A player's own stat adds up across the pair. Special results and team
+        // stats are on both partners' rows, so they count once.
+        const own = new Set(custom.stats.filter((s) => s.owner === 'player').map((s) => s.key));
+        for (const stat of new Set(team.flatMap((p) => Object.keys(p.stats || {})))) {
+          const values = team.map((p) => p.stats?.[stat] || 0);
+          const total = own.has(stat) ? values.reduce((x, y) => x + y, 0) : Math.max(...values);
+          pairStats[key].stats[stat] = (pairStats[key].stats[stat] || 0) + total;
+        }
       }
     };
 
@@ -400,6 +430,71 @@ router.get('/cutthroat', async (req, res) => {
       win_pct: parseInt(r.gp) > 0 ? Math.round((parseInt(r.wins) / parseInt(r.gp)) * 1000) / 10 : 0,
     }));
 
+    setCache(cacheKey, result);
+    res.json(result);
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// ── GET /api/standings/ffa ───────────────────────────────────────────────────
+// Free-for-all games in a stored game: how often each player came 1st, 2nd, 3rd.
+router.get('/ffa', async (req, res) => {
+  try {
+    const db = getDb();
+    const seasonInt = req.query.season ? parseInt(req.query.season) : null;
+    const leagueId = req.leagueId;
+    const leagueSport = req.league?.sport || DEFAULT_SPORT;
+
+    const cacheKey = `${leagueId}:ffa:${seasonInt ?? ''}`;
+    const cached = getCache(cacheKey);
+    if (cached) return res.json(cached);
+
+    const { rows } = await sql`
+      SELECT
+        gp.user_id,
+        u.display_name, u.nickname, u.avatar_url, ${eloExpr(leagueSport)} AS elo_rating,
+        COUNT(*) as gp,
+        SUM(gp.is_winner) as wins,
+        SUM(CASE WHEN gp.placement = 2 THEN 1 ELSE 0 END) as seconds,
+        SUM(CASE WHEN gp.placement = 3 THEN 1 ELSE 0 END) as thirds,
+        SUM(gp.score) as total_scored,
+        SUM(gp.placement) as places
+      FROM game_participants gp
+      JOIN games g ON gp.game_id = g.id
+        AND g.game_type = 'ffa' AND g.league_id = ${leagueId}
+        ${seasonInt ? sql`AND g.season = ${seasonInt}` : sql``}
+      JOIN users u ON gp.user_id = u.id
+      ${eloJoin(leagueSport)}
+      GROUP BY gp.user_id, u.display_name, u.nickname, u.avatar_url, u.elo_rating${eloGroup(leagueSport)}
+      ORDER BY SUM(gp.is_winner) DESC, SUM(gp.is_winner) * 1.0 / COUNT(*) DESC, SUM(gp.placement) * 1.0 / COUNT(*) ASC
+    `.execute(db);
+
+    const base = await Promise.all(rows.map(async (r, i) => {
+      const gp = parseInt(r.gp);
+      const wins = parseInt(r.wins);
+      return {
+        rank: i + 1,
+        user_id: r.user_id,
+        display_name: r.display_name,
+        nickname: r.nickname,
+        avatar_url: r.avatar_url,
+        elo_rating: r.elo_rating,
+        gp,
+        wins,
+        losses: gp - wins,
+        seconds: parseInt(r.seconds) || 0,
+        thirds: parseInt(r.thirds) || 0,
+        avg_place: Math.round((parseInt(r.places) / gp) * 10) / 10,
+        avg_score: Math.round((parseInt(r.total_scored) / gp) * 10) / 10,
+        pts: wins * 2,
+        win_pct: Math.round((wins / gp) * 1000) / 10,
+        streak: await computeStreak(r.user_id, db, seasonInt, leagueId, 'ffa'),
+        last5: await computeLast5(r.user_id, db, seasonInt, leagueId, 'ffa'),
+      };
+    }));
+
+    const result = await withStatTotals(req, base, { season: seasonInt, gameType: 'ffa' });
     setCache(cacheKey, result);
     res.json(result);
   } catch (e) {
@@ -528,6 +623,7 @@ router.get('/team/:p1/:p2', async (req, res) => {
         return game;
       })
     );
+    await attachGameStats(db, recentGames);
 
     const h2hMap = {};
     for (const g of teamGames) {

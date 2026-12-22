@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { standingsApi, achievementsApi, usersApi } from '../api';
 import { useLeaguePath, useLeague } from '../contexts/LeagueContext';
-import { standingsViews, formatLabel, sportFormats } from '../sports';
+import { standingsViews, formatLabel, sportFormats, customGame } from '../sports';
 
 function AchievementModal({ leader, onClose }) {
   if (!leader) return null;
@@ -90,20 +90,28 @@ function AchievementModal({ leader, onClose }) {
 const CURRENT_YEAR = new Date().getFullYear();
 const SEASONS = Array.from({ length: CURRENT_YEAR - 2023 }, (_, i) => CURRENT_YEAR - i);
 
+const BOARD_API = {
+  '1v1': (params) => standingsApi.oneVone(params),
+  '2v2': (params) => standingsApi.twoVtwo(params),
+  ffa: (params) => standingsApi.ffa(params),
+  players: (params) => standingsApi.players(params),
+};
+
 export default function HallOfFame() {
   const lp = useLeaguePath();
   const { sport, leagueName } = useLeague();
-  // Individual board: 1v1 standings normally, or the 'players' view (every
-  // game, any partner) for a partners-only sport that has no 1v1 games.
-  const individualView = standingsViews(sport)[0];
-  const individualApi = individualView === 'players' ? standingsApi.players : standingsApi.oneVone;
-  const individualLabel = formatLabel(sport, individualView);
-  const pairLabel = formatLabel(sport, '2v2');
+  // One board per view. Built-in sports: individuals (1v1, or 'players' for a
+  // partners-only sport) and pairs. Stored games: each format the league plays.
+  const game = customGame(sport);
+  const views = game
+    ? standingsViews(sport).filter((v) => v !== 'players' || game.gameTypes.length === 1)
+    : [standingsViews(sport)[0], '2v2'];
+  const viewsKey = views.join(',');
   // The format suffix only helps when the sport has more than one format.
-  const multiFormat = sportFormats(sport).length > 1;
+  const multiFormat = game ? views.length > 1 : sportFormats(sport).length > 1;
+  const pairLabel = formatLabel(sport, '2v2');
   const [champs, setChamps] = useState({});
-  const [goats1v1, setGoats1v1] = useState({ wins: null, winPct: null, gp: null });
-  const [goats2v2, setGoats2v2] = useState({ wins: null, winPct: null, gp: null });
+  const [goats, setGoats] = useState({}); // { view: { wins, winPct, gp } }
   const [achieveLeaders, setAchieveLeaders] = useState([]);
   const [loading, setLoading] = useState(true);
   const [modalLeader, setModalLeader] = useState(null);
@@ -112,54 +120,29 @@ export default function HallOfFame() {
     async function load() {
       const [users, ...seasonData] = await Promise.all([
         usersApi.list(),
-        ...SEASONS.flatMap((year) => [
-          individualApi({ season: year }),
-          standingsApi.twoVtwo({ season: year }),
-        ]),
+        ...SEASONS.flatMap((year) => views.map((v) => BOARD_API[v]({ season: year }))),
       ]);
 
-      // Build champ map: { year: { '1v1': top1v1, '2v2': top2v2 } }
-      const champMap = {};
-      SEASONS.forEach((year, i) => {
-        const s1v1 = seasonData[i * 2];
-        const s2v2 = seasonData[i * 2 + 1];
-        champMap[year] = {
-          '1v1': s1v1?.[0] || null,
-          '2v2': s2v2?.[0] || null,
-        };
-      });
-      setChamps(champMap);
+      // Champions: { year: { '1v1': top row, '2v2': top pair } }
+      setChamps(Object.fromEntries(SEASONS.map((year, i) => [
+        year,
+        Object.fromEntries(views.map((v, j) => [v, seasonData[i * views.length + j]?.[0] || null])),
+      ])));
 
-      // GOAT 1v1
-      const all1v1 = await individualApi({});
       const topTied = (arr, key) => {
         if (!arr.length) return [];
         const best = arr[0][key];
         return arr.filter((r) => r[key] === best);
       };
-      if (all1v1.length) {
-        const byWins = [...all1v1].sort((a, b) => b.wins - a.wins);
-        const byPct = [...all1v1].filter((r) => r.gp >= 3).sort((a, b) => b.win_pct - a.win_pct);
-        const byGp = [...all1v1].sort((a, b) => b.gp - a.gp);
-        setGoats1v1({
-          wins: topTied(byWins, 'wins'),
-          winPct: byPct.length ? topTied(byPct, 'win_pct') : [],
-          gp: topTied(byGp, 'gp'),
-        });
-      }
-
-      // GOAT 2v2
-      const all2v2 = await standingsApi.twoVtwo({});
-      if (all2v2.length) {
-        const byWins = [...all2v2].sort((a, b) => b.wins - a.wins);
-        const byPct = [...all2v2].filter((r) => r.gp >= 3).sort((a, b) => b.win_pct - a.win_pct);
-        const byGp = [...all2v2].sort((a, b) => b.gp - a.gp);
-        setGoats2v2({
-          wins: topTied(byWins, 'wins'),
-          winPct: byPct.length ? topTied(byPct, 'win_pct') : [],
-          gp: topTied(byGp, 'gp'),
-        });
-      }
+      const allTime = await Promise.all(views.map((v) => BOARD_API[v]({})));
+      setGoats(Object.fromEntries(views.map((v, i) => {
+        const rows = allTime[i];
+        return [v, {
+          wins: topTied([...rows].sort((a, b) => b.wins - a.wins), 'wins'),
+          winPct: topTied(rows.filter((r) => r.gp >= 3).sort((a, b) => b.win_pct - a.win_pct), 'win_pct'),
+          gp: topTied([...rows].sort((a, b) => b.gp - a.gp), 'gp'),
+        }];
+      })));
 
       // Achievement leaders — also store full achievement list for modal
       const achData = await Promise.all(
@@ -172,9 +155,27 @@ export default function HallOfFame() {
     }
 
     load().catch(console.error).finally(() => setLoading(false));
-  }, [individualView]); // re-load once the league's sport is known
+  }, [viewsKey]); // re-load once the league's sport is known
 
   if (loading) return <div className="text-center py-20 font-ui" style={{ color: 'var(--color-text-secondary)' }}>Loading...</div>;
+
+  const PlayerChamp = ({ player }) => {
+    if (!player) return <div className="text-sm font-ui" style={{ color: 'var(--color-text-secondary)' }}>No data</div>;
+    return (
+      <Link to={lp(`players/${player.user_id}`)} className="flex items-center gap-3 hover:opacity-80">
+        <img src={player.avatar_url} alt={player.display_name} className="w-10 h-10 rounded-full border-2"
+          style={{ borderColor: '#D4A017' }}
+          onError={(e) => { e.target.src = `https://api.dicebear.com/7.x/avataaars/svg?seed=${player.display_name}`; }} />
+        <div>
+          <div className="font-display text-lg" style={{ color: 'var(--color-text-primary)' }}>{player.display_name}</div>
+          <div className="text-xs font-ui" style={{ color: 'var(--color-text-secondary)' }}>
+            {player.wins}W–{player.losses}L · {player.win_pct}%
+          </div>
+        </div>
+        <span className="ml-auto text-2xl">👑</span>
+      </Link>
+    );
+  };
 
   const TeamChamp = ({ team }) => {
     if (!team) return <div className="text-sm font-ui" style={{ color: 'var(--color-text-secondary)' }}>No data</div>;
@@ -270,35 +271,13 @@ export default function HallOfFame() {
                 Season {year}
               </div>
 
-              {/* 1v1 */}
-              <div className="mb-3">
-                <div className="text-xs font-ui font-semibold uppercase tracking-wide mb-1.5 opacity-60" style={{ color: 'var(--color-text-secondary)' }}>{individualLabel}</div>
-                {champs[year]?.['1v1'] ? (
-                  <Link to={lp(`players/${champs[year]['1v1'].user_id}`)} className="flex items-center gap-3 hover:opacity-80">
-                    <img src={champs[year]['1v1'].avatar_url} alt={champs[year]['1v1'].display_name} className="w-10 h-10 rounded-full border-2"
-                      style={{ borderColor: '#D4A017' }}
-                      onError={(e) => { e.target.src = `https://api.dicebear.com/7.x/avataaars/svg?seed=${champs[year]['1v1'].display_name}`; }} />
-                    <div>
-                      <div className="font-display text-lg" style={{ color: 'var(--color-text-primary)' }}>{champs[year]['1v1'].display_name}</div>
-                      <div className="text-xs font-ui" style={{ color: 'var(--color-text-secondary)' }}>
-                        {champs[year]['1v1'].wins}W–{champs[year]['1v1'].losses}L · {champs[year]['1v1'].win_pct}%
-                      </div>
-                    </div>
-                    <span className="ml-auto text-2xl">👑</span>
-                  </Link>
-                ) : (
-                  <div className="text-sm font-ui" style={{ color: 'var(--color-text-secondary)' }}>No data</div>
-                )}
-              </div>
-
-              {/* Divider */}
-              <div className="h-px mb-3" style={{ background: 'var(--color-border)' }} />
-
-              {/* 2v2 */}
-              <div>
-                <div className="text-xs font-ui font-semibold uppercase tracking-wide mb-1.5 opacity-60" style={{ color: 'var(--color-text-secondary)' }}>{pairLabel}</div>
-                <TeamChamp team={champs[year]?.['2v2']} />
-              </div>
+              {views.map((v, i) => (
+                <div key={v}>
+                  {i > 0 && <div className="h-px my-3" style={{ background: 'var(--color-border)' }} />}
+                  <div className="text-xs font-ui font-semibold uppercase tracking-wide mb-1.5 opacity-60" style={{ color: 'var(--color-text-secondary)' }}>{formatLabel(sport, v)}</div>
+                  {v === '2v2' ? <TeamChamp team={champs[year]?.[v]} /> : <PlayerChamp player={champs[year]?.[v]} />}
+                </div>
+              ))}
             </div>
           ))}
         </div>
@@ -310,27 +289,21 @@ export default function HallOfFame() {
           🐐 Greatest of All Time
         </h2>
 
-        {/* 1v1 */}
-        <div className="mb-2">
-          <div className="text-sm font-ui font-bold uppercase tracking-wide mb-3" style={{ color: 'var(--color-primary)' }}>{individualLabel}</div>
-          <div className="grid sm:grid-cols-3 gap-4">
-            <GoatCard label="Most Wins" icon="🏆" data={goats1v1.wins} stat="wins" format={(v) => `${v} wins`} />
-            <GoatCard label="Best Win%" icon="📈" data={goats1v1.winPct} stat="win_pct" format={(v) => `${v}%`} note="(min 10 games)" />
-            <GoatCard label="Most Games" icon="🎯" data={goats1v1.gp} stat="gp" format={(v) => `${v} games`} />
-          </div>
-        </div>
-
-        <div className="h-px my-4" style={{ background: 'var(--color-border)' }} />
-
-        {/* 2v2 */}
-        <div>
-          <div className="text-sm font-ui font-bold uppercase tracking-wide mb-3" style={{ color: 'var(--color-secondary)' }}>{pairLabel}</div>
-          <div className="grid sm:grid-cols-3 gap-4">
-            <GoatCard label="Most Wins" icon="🏆" data={goats2v2.wins} stat="wins" format={(v) => `${v} wins`} is2v2 />
-            <GoatCard label="Best Win%" icon="📈" data={goats2v2.winPct} stat="win_pct" format={(v) => `${v}%`} note="(min 5 games)" is2v2 />
-            <GoatCard label="Most Games" icon="🎯" data={goats2v2.gp} stat="gp" format={(v) => `${v} games`} is2v2 />
-          </div>
-        </div>
+        {views.map((v, i) => {
+          const is2v2 = v === '2v2';
+          const minGames = game ? 3 : (is2v2 ? 5 : 10);
+          return (
+            <div key={v}>
+              {i > 0 && <div className="h-px my-4" style={{ background: 'var(--color-border)' }} />}
+              <div className="text-sm font-ui font-bold uppercase tracking-wide mb-3" style={{ color: i % 2 ? 'var(--color-secondary)' : 'var(--color-primary)' }}>{formatLabel(sport, v)}</div>
+              <div className="grid sm:grid-cols-3 gap-4">
+                <GoatCard label="Most Wins" icon="🏆" data={goats[v]?.wins} stat="wins" format={(n) => `${n} wins`} is2v2={is2v2} />
+                <GoatCard label="Best Win%" icon="📈" data={goats[v]?.winPct} stat="win_pct" format={(n) => `${n}%`} note={`(min ${minGames} games)`} is2v2={is2v2} />
+                <GoatCard label="Most Games" icon="🎯" data={goats[v]?.gp} stat="gp" format={(n) => `${n} games`} is2v2={is2v2} />
+              </div>
+            </div>
+          );
+        })}
       </div>
 
       {/* Achievement Leaders */}

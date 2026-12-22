@@ -1,5 +1,6 @@
 const { getDb, sql } = require('../db');
-const { getSport, DEFAULT_SPORT } = require('./sports');
+const { getSport, leagueSport, DEFAULT_SPORT } = require('./sports');
+const { playerStatTotals } = require('./storedGames');
 
 // Each definition may declare `appliesTo(sportConfig)`. Achievements that can't
 // happen in a sport are neither awarded nor listed there (no rain at an indoor
@@ -14,10 +15,10 @@ const ACHIEVEMENT_DEFS = [
   // Score-based sports only (pool earns it in race games, e.g. a 7–0 race).
   // Skunk sports (euchre) get 🦨 Skunk instead.
   { key: 'shutout',       label: 'Shutout',          description: 'Won a game where the opponent scored 0', icon: '🦾',
-    appliesTo: (sport) => ['points', 'racks'].includes(sport.scoreModel) && !sport.skunk },
+    appliesTo: (sport) => ['points', 'racks'].includes(sport.scoreModel) && !sport.skunk && !sport.specials?.length },
   // Impossible in euchre (games are to 10), so not listed there.
   { key: 'comeback_kid',  label: 'Comeback Kid',     description: 'Won a game after trailing by 10+ points', icon: '💪',
-    appliesTo: (sport) => sport.key !== 'euchre' },
+    appliesTo: (sport) => sport.key !== 'euchre' && !sport.custom },
   { key: 'rain_warrior',  label: 'Rain Warrior',     description: '3+ wins in rainy conditions',            icon: '🌧️',
     appliesTo: (sport) => sport.outdoor !== false },
   { key: 'home_turf',     label: 'Home Turf',        description: '10+ wins at the same venue',             icon: '🏠' },
@@ -41,14 +42,21 @@ const ICE_WATER_ONE_POINT_WINS = 3;
 
 /**
  * The achievement definitions that apply in a sport, as plain JSON-safe objects
- * (the `appliesTo` predicate is stripped).
+ * (the `appliesTo` predicate is stripped). Takes a sport key or a config. A
+ * stored game's own badges come last, under `game:` keys so they can never
+ * clash with the shared ones.
  */
 function achievementsForSport(sportKey) {
   const sport = getSport(sportKey || DEFAULT_SPORT);
-  return ACHIEVEMENT_DEFS
-    .filter((d) => !d.appliesTo || d.appliesTo(sport))
-    .map(({ appliesTo, ...def }) => def); // eslint-disable-line no-unused-vars
+  return [
+    ...ACHIEVEMENT_DEFS
+      .filter((d) => !d.appliesTo || d.appliesTo(sport))
+      .map(({ appliesTo, ...def }) => def), // eslint-disable-line no-unused-vars
+    ...(sport.badges || []).map(badgeDef),
+  ];
 }
+
+const badgeDef = (b) => ({ key: `game:${b.key}`, label: b.name, description: b.description, icon: b.emoji });
 
 /**
  * Award an achievement. Returns true if newly inserted, false if already had it.
@@ -94,8 +102,9 @@ async function evaluateAchievements(gameId) {
   const leagueId = game.league_id || 1;
 
   // Only award what can happen in this league's sport.
-  const { rows: sportRows } = await sql`SELECT sport FROM leagues WHERE id = ${leagueId}`.execute(db);
-  const applicable = new Set(achievementsForSport(sportRows[0]?.sport).map((d) => d.key));
+  const { rows: sportRows } = await sql`SELECT sport, sport_settings_json FROM leagues WHERE id = ${leagueId}`.execute(db);
+  const sportCfg = leagueSport(sportRows[0]);
+  const applicable = new Set(achievementsForSport(sportCfg).map((d) => d.key));
   const awardIfApplicable = (userId, key, lid) => (applicable.has(key) ? awardAchievement(userId, key, lid) : false);
 
   const { rows: participants } = await sql`
@@ -237,6 +246,17 @@ async function evaluateAchievements(gameId) {
       }
     }
 
+    // A stored game's own badges: totals of wins, special results or stats.
+    if (sportCfg.badges?.length) {
+      const totals = (await playerStatTotals(db, leagueId, { userId })).get(userId) || {};
+      totals.wins = (await getUserWinRate(userId, leagueId, db)).wins;
+      for (const badge of sportCfg.badges) {
+        if ((totals[badge.on] || 0) < badge.target) continue;
+        const key = `game:${badge.key}`;
+        if (await awardIfApplicable(userId, key, leagueId)) awarded.push({ userId, key });
+      }
+    }
+
     // trash_talker: 25+ comments in this league
     const { rows: commentRows } = await sql`
       SELECT COUNT(*) as c FROM comments WHERE user_id = ${userId} AND league_id = ${leagueId}
@@ -271,4 +291,4 @@ async function getUserWinRate(userId, leagueId, db) {
   return { gp, wins, rate: gp > 0 ? wins / gp : 0 };
 }
 
-module.exports = { ACHIEVEMENT_DEFS, achievementsForSport, evaluateAchievements, awardAchievement, hasAchievement };
+module.exports = { ACHIEVEMENT_DEFS, achievementsForSport, badgeDef, evaluateAchievements, awardAchievement, hasAchievement };

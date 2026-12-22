@@ -2,9 +2,12 @@ import React, { useState } from 'react';
 import { useLeague } from '../contexts/LeagueContext';
 import PoolRules from '../components/PoolRules';
 import EuchreRules from '../components/EuchreRules';
+import StoredGameRules from '../components/StoredGameRules';
+import { customGame, DEFAULT_SPORT } from '../sports';
 
 // Sport → its own rules page. Cornhole (the default) renders the Hamilton/ACA
 // page below; every other live sport must have an entry here.
+// Stored games (Cribbage, …) carry their rules in their config instead.
 const SPORT_RULES_PAGES = { pool: PoolRules, euchre: EuchreRules };
 
 const RULESETS = {
@@ -53,6 +56,11 @@ export default function Rules() {
   // Non-cornhole sports get their own rules page (one line per sport here).
   const SportRules = SPORT_RULES_PAGES[sport];
   if (SportRules) return <SportRules />;
+  const game = customGame(sport);
+  if (game) return <StoredGameRules game={game} />;
+  if (sport !== DEFAULT_SPORT) {
+    return <div className="card max-w-xl mx-auto text-center py-12 font-ui" style={{ color: 'var(--color-text-secondary)' }}>No rules to show for this game yet.</div>;
+  }
 
   return (
     <div className="max-w-2xl mx-auto">

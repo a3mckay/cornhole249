@@ -3,10 +3,10 @@ const router = express.Router();
 const { getDb, sql } = require('../db');
 const { requireAuth } = require('../middleware/auth');
 const { requirePro } = require('../middleware/planAccess');
-const { recalculateAllElosBySport } = require('../lib/elo');
-const { persistSportRatings } = require('../lib/sportRatings');
-const { DEFAULT_SPORT, hasFormat } = require('../lib/sports');
-const { getSportRating } = require('../lib/sportRatings');
+const { DEFAULT_SPORT, hasFormat, isStoredSport, leagueSport: resolveLeagueSport, storedDefinition } = require('../lib/sports');
+const { getSportRating, recomputeAllSportRatings } = require('../lib/sportRatings');
+const { scoreGame, scoringSettings } = require('../lib/gameDefs');
+const { writeGameStats } = require('../lib/storedGames');
 const { validateEuchreResult } = require('../lib/euchre');
 const { evaluateAchievements } = require('../lib/achievements');
 
@@ -99,7 +99,7 @@ router.post('/', requireAuth, requirePro, async (req, res) => {
     }
     // Limited to the formats this league's sport plays (partners-only → 2v2).
     const leagueSport = req.league?.sport || DEFAULT_SPORT;
-    if (!['1v1', '2v2'].includes(game_type) || !hasFormat(leagueSport, game_type)) {
+    if (!['1v1', '2v2'].includes(game_type) || !hasFormat(resolveLeagueSport(req.league), game_type)) {
       return res.status(400).json({ error: 'Invalid game_type' });
     }
 
@@ -118,6 +118,7 @@ router.post('/', requireAuth, requirePro, async (req, res) => {
         for (const p of players) {
           const r = await getSportRating(db, p.id, leagueSport);
           if (r != null) p.elo_rating = r;
+          else if (isStoredSport(leagueSport)) p.elo_rating = 1000;
         }
       }
       players.sort((a, b) => b.elo_rating - a.elo_rating);
@@ -179,12 +180,27 @@ router.patch('/matches/:id', requireAuth, async (req, res) => {
 
     // Euchre brackets follow the same score rules as logging a game.
     const { rows: tSportRows } = await sql`
-      SELECT l.sport FROM tournaments t JOIN leagues l ON l.id = t.league_id WHERE t.id = ${match.tournament_id}
+      SELECT l.sport, l.sport_settings_json FROM tournaments t JOIN leagues l ON l.id = t.league_id WHERE t.id = ${match.tournament_id}
     `.execute(db);
     if (tSportRows[0]?.sport === 'euchre') {
       if (!hasScores) return res.status(400).json({ error: 'Enter both teams\' points' });
       const err = validateEuchreResult({ t1Score: parseInt(score_team1), t2Score: parseInt(score_team2) });
       if (err) return res.status(400).json({ error: err });
+    }
+
+    // So do stored games. The bracket's format counts even if the league has
+    // switched it off since.
+    const matchPlayers = (json, team) => JSON.parse(json || '[]').map((user_id) => ({
+      user_id, team, score: parseInt(team === 1 ? score_team1 : score_team2),
+    }));
+    let stored = null;
+    const sportCfg = resolveLeagueSport(tSportRows[0]);
+    if (sportCfg.custom) {
+      if (!hasScores) return res.status(400).json({ error: 'Enter both scores' });
+      const players = [...matchPlayers(match.team1_player_ids, 1), ...matchPlayers(match.team2_player_ids, 2)];
+      const game_type = players.length === 4 ? '2v2' : '1v1';
+      stored = scoreGame({ ...sportCfg, gameTypes: [game_type] }, { game_type, players });
+      if (stored.error) return res.status(400).json({ error: stored.error });
     }
 
     await db
@@ -221,6 +237,10 @@ router.patch('/matches/:id', requireAuth, async (req, res) => {
           submitted_by_user_id: req.session.userId,
           tournament_match_id: matchId,
           league_id: tournamentRow.league_id || req.leagueId,
+          ...(stored ? {
+            sport_version: sportCfg.version,
+            sport_settings_json: JSON.stringify(scoringSettings(storedDefinition(sportCfg.key), sportCfg.settings)),
+          } : {}),
         })
         .returning(['id'])
         .executeTakeFirstOrThrow();
@@ -238,19 +258,14 @@ router.patch('/matches/:id', requireAuth, async (req, res) => {
         }).execute();
       }
 
+      if (stored) await writeGameStats(db, gameId, stored.stats);
+
       // Link game back to match
       await db.updateTable('tournament_matches').set({ game_id: gameId }).where('id', '=', matchId).execute();
 
       // Update Elos — per-sport (WS-E), so a tournament result only moves the
-      // rating for its own sport. persistSportRatings mirrors cornhole into
-      // users.elo_rating.
-      const { rows: allGames } = await sql`SELECT * FROM games ORDER BY played_at ASC`.execute(db);
-      const { rows: allParts } = await sql`SELECT * FROM game_participants`.execute(db);
-      const { rows: leagueRows } = await sql`SELECT id, sport FROM leagues`.execute(db);
-      const sportByLeague = new Map(leagueRows.map((l) => [l.id, l.sport]));
-      const resolveSport = (game) => sportByLeague.get(game.league_id) || DEFAULT_SPORT;
-      const bySport = recalculateAllElosBySport(allGames, allParts, resolveSport);
-      await persistSportRatings(db, bySport);
+      // rating for its own sport.
+      await recomputeAllSportRatings(db);
 
       // Evaluate achievements
       try { await evaluateAchievements(gameId); } catch (e) { console.warn('[Achievements]', e.message); }

@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useState, useRef } from 'react';
 import { Outlet, useParams, Link } from 'react-router-dom';
 import { setCurrentLeague, leaguesApi, prefetchRoster } from '../api';
 import { useAuth } from '../hooks/useAuth';
-import { getSport, DEFAULT_SPORT } from '../sports';
+import { getSport, DEFAULT_SPORT, isBuiltIn, registerSport } from '../sports';
 
 // Default custom rules (Hamilton-equivalent)
 export const DEFAULT_CUSTOM_RULES = {
@@ -16,7 +16,7 @@ export const DEFAULT_CUSTOM_RULES = {
   tiebreaker: 'tie_stands',
 };
 
-const LeagueContext = createContext({ slug: 'cornhole249', leagueId: 1, plan: 'free', userPendingRequest: false, leagueRules: 'hamilton', customRules: null, theme: null, sport: 'cornhole', raceToTarget: null, houseRules: {} });
+const LeagueContext = createContext({ slug: 'cornhole249', leagueId: 1, plan: 'free', userPendingRequest: false, leagueRules: 'hamilton', customRules: null, theme: null, sport: 'cornhole', raceToTarget: null, houseRules: {}, sportConfig: null });
 
 /** house_rules_json arrives as an object (Postgres JSONB) or a JSON string. */
 function parseHouseRules(raw) {
@@ -71,6 +71,16 @@ export function LeagueProvider({ slug: slugProp }) {
   useEffect(() => {
     if (knownSport) setSport(knownSport);
   }, [slug, knownSport]);
+  // A stored game's config as THIS league plays it (null for built-in sports).
+  // Screens read it through getSport(sport); it's state so they re-render when
+  // it arrives or an admin changes the league's formats or game length.
+  const [sportConfig, setSportConfig] = useState(null);
+  const updateSportConfig = (config) => {
+    registerSport(config);
+    setSportConfig(config || null);
+  };
+  // The league whose details have loaded (or failed to).
+  const [settledSlug, setSettledSlug] = useState(null);
   const [raceToTarget, setRaceToTarget] = useState(null);
   // Euchre house rules the league has ticked ({ stick_the_dealer: true, … }).
   const [houseRules, setHouseRules] = useState({});
@@ -82,8 +92,10 @@ export function LeagueProvider({ slug: slugProp }) {
   const appliedThemeRef = useRef(null);
 
   useEffect(() => {
+    let stale = false; // moved to another league before this one answered
     leaguesApi.get(slug)
       .then((league) => {
+        if (stale) return;
         setLeagueName(league?.name ?? slug);
         setTagline(league?.tagline ?? null);
         setCreatedAt(league?.created_at ?? null);
@@ -91,6 +103,7 @@ export function LeagueProvider({ slug: slugProp }) {
         setLeagueRules(league?.rules || 'hamilton');
         setCustomRules(league?.custom_rules_json || null);
         setTheme(league?.theme_json || null);
+        updateSportConfig(league?.sport_config); // before setSport, which reads it
         setSport(league?.sport || DEFAULT_SPORT);
         setRaceToTarget(league?.race_to_target != null ? Number(league.race_to_target) : null);
         setHouseRules(parseHouseRules(league?.house_rules_json));
@@ -105,6 +118,7 @@ export function LeagueProvider({ slug: slugProp }) {
         setGraceEndsAt(league?.grace_period_ends_at ?? null);
       })
       .catch(() => {
+        if (stale) return;
         if (slug !== 'cornhole249') {
           setLeagueId(null); setPlan('free'); setExpiresAt(null); setGraceEndsAt(null);
         }
@@ -112,11 +126,19 @@ export function LeagueProvider({ slug: slugProp }) {
         setCustomRules(null);
         setTheme(null);
         setSport(DEFAULT_SPORT);
+        setSportConfig(null);
         setRaceToTarget(null);
         setHouseRules({});
         setShortCode(null);
-      });
+      })
+      .finally(() => { if (!stale) setSettledSlug(slug); });
+    return () => { stale = true; };
   }, [slug]);
+
+  // Hold the page until we know the game, unless it's a built-in sport the app
+  // already has. Otherwise a Cribbage league would open as Cornhole and fetch
+  // the wrong standings before correcting itself.
+  const waitingForSport = slug !== 'cornhole249' && settledSlug !== slug && !isBuiltIn(knownSport);
 
   // Warm the players/venues cache for this league once the page has settled, so
   // "log a game" opens with names ready. Members only — they're the ones who
@@ -182,7 +204,7 @@ export function LeagueProvider({ slug: slugProp }) {
       }
       appliedThemeRef.current = null;
     };
-  }, [theme, sport]);
+  }, [theme, sport, sportConfig]);
 
   // Document-head theming: favicon, tab title, and theme-color follow the sport
   // so the browser chrome is "pool-themed in its entirety" on a pool league.
@@ -212,7 +234,7 @@ export function LeagueProvider({ slug: slugProp }) {
       if (metaEl && prevTheme != null) metaEl.setAttribute('content', prevTheme);
       document.title = prevTitle;
     };
-  }, [sport, leagueName]);
+  }, [sport, sportConfig, leagueName]);
 
   // Current user's frozen status in this league (from useAuth's /leagues/mine data)
   const myMembership = leagues?.find((l) => l.slug === slug);
@@ -227,7 +249,7 @@ export function LeagueProvider({ slug: slugProp }) {
   const passExpired = daysRemaining !== null && daysRemaining <= 0;
 
   return (
-    <LeagueContext.Provider value={{ slug, leagueId, plan, expiresAt, graceEndsAt, leagueName, tagline, createdAt, userPendingRequest, leagueRules, customRules, theme, sport, raceToTarget, houseRules, setHouseRules, shortCode }}>
+    <LeagueContext.Provider value={{ slug, leagueId, plan, expiresAt, graceEndsAt, leagueName, tagline, createdAt, userPendingRequest, leagueRules, customRules, theme, sport, sportConfig, updateSportConfig, raceToTarget, houseRules, setHouseRules, shortCode }}>
       {isFrozen && (
         <div
           className="px-4 py-2.5 text-sm font-ui flex items-center gap-3"
@@ -263,7 +285,11 @@ export function LeagueProvider({ slug: slugProp }) {
           <button onClick={() => setBannerDismissed(true)} className="opacity-60 hover:opacity-100 flex-shrink-0">✕</button>
         </div>
       )}
-      <Outlet />
+      {waitingForSport ? (
+        <div className="text-center py-24 font-ui text-sm" style={{ color: 'var(--color-text-secondary)', opacity: 0.4 }}>Loading…</div>
+      ) : (
+        <Outlet />
+      )}
     </LeagueContext.Provider>
   );
 }

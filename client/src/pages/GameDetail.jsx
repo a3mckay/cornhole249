@@ -6,10 +6,14 @@ import WeatherBadge from '../components/WeatherBadge';
 import CommentSection from '../components/CommentSection';
 import OddsBar from '../components/OddsBar';
 import ShareButton from '../components/ShareButton';
-import { variantLabel, getSport, earlyLossNote, EIGHT_BALL_END_CONDITIONS, sportFormats } from '../sports';
+import { variantLabel, getSport, earlyLossNote, EIGHT_BALL_END_CONDITIONS, gameTypes, customGame, formatLabel } from '../sports';
 import { useLeaguePath, useLeague } from '../contexts/LeagueContext';
 import { lonerChip, euchreChip, gameFlourish, validateEuchreResult } from '../lib/euchre';
-import { TeamChips } from '../components/GameCard';
+import { TeamChips } from '../components/TeamChips';
+import PlacesList from '../components/PlacesList';
+import StoredScoreEntry from '../components/StoredScoreEntry';
+import { sidesFromParticipants, sidesError, editPayload } from '../lib/gameEntry';
+import { specialLines, statChips } from '../lib/gameScoring';
 import { ScoreInput, acceptScoreInput } from '../components/EuchreScoreEntry';
 
 export default function GameDetail() {
@@ -21,6 +25,8 @@ export default function GameDetail() {
   const isOutdoor = getSport(sport).outdoor !== false;
   const isEuchre = sport === 'euchre';
   const [game, setGame] = useState(null);
+  // A game from the database (Cribbage, …), with the settings it was played under.
+  const stored = game?.sport_config || customGame(sport);
   const [odds, setOdds] = useState(null);
   const [loading, setLoading] = useState(true);
   const [deleting, setDeleting] = useState(false);
@@ -29,10 +35,12 @@ export default function GameDetail() {
   const [editError, setEditError] = useState('');
   const [editVenues, setEditVenues] = useState([]);
   const [editFields, setEditFields] = useState({});
+  const [editSides, setEditSides] = useState([]);
 
   useEffect(() => {
     gamesApi.get(id).then((g) => {
       setGame(g);
+      if (g.game_type === 'ffa') return; // odds are for two sides
       // Fetch retroactive odds
       const team1 = g.participants.filter((p) => p.team === 1).map((p) => p.user_id);
       const team2 = g.participants.filter((p) => p.team === 2).map((p) => p.user_id);
@@ -79,12 +87,38 @@ export default function GameDetail() {
       team2_loners: t2[0]?.loners ?? 0,
       team2_euchres: t2[0]?.euchres ?? 0,
     });
+    if (stored) setEditSides(sidesFromParticipants(stored, game.game_type, game.participants));
     venuesApi.list().then(setEditVenues).catch(() => {});
     setEditError('');
     setEditing(true);
   };
 
+  // Save, then reload the full game to get fresh participants.
+  const saveEdit = async (changes) => {
+    setEditSaving(true);
+    setEditError('');
+    try {
+      await gamesApi.update(id, {
+        played_at: editFields.played_at ? new Date(editFields.played_at).toISOString() : undefined,
+        venue_id: editFields.venue_id || null,
+        ...changes,
+      });
+      setGame(await gamesApi.get(id));
+      setEditing(false);
+    } catch (err) {
+      setEditError(err.response?.data?.error || 'Failed to save');
+    } finally {
+      setEditSaving(false);
+    }
+  };
+
   const handleEditSave = async () => {
+    if (stored) {
+      const err = sidesError(stored, game.game_type, editSides);
+      if (err) { setEditError(err); return; }
+      await saveEdit(editPayload(editSides));
+      return;
+    }
     const t1s = parseInt(editFields.t1_score);
     const t2s = parseInt(editFields.t2_score);
     if (isNaN(t1s) || isNaN(t2s) || t1s < 0 || t2s < 0) {
@@ -107,38 +141,23 @@ export default function GameDetail() {
       }, { team1: teamLabel(team1), team2: teamLabel(team2) });
       if (err) { setEditError(err); return; }
     }
-    setEditSaving(true);
-    setEditError('');
-    try {
-      const updated = await gamesApi.update(id, {
-        played_at: editFields.played_at ? new Date(editFields.played_at).toISOString() : undefined,
-        venue_id: editFields.venue_id || null,
-        t1_score: t1s,
-        t2_score: t2s,
-        // Correct the ball margin for 8-ball (server applies it to the loser).
-        ...(game.game_variant === 'eight_ball'
-          ? {
-            balls_remaining: editFields.balls_remaining === '' ? null : parseInt(editFields.balls_remaining),
-            eight_ball_end_condition: editFields.eight_ball_end_condition || null,
-          }
-          : {}),
-        ...(isEuchre
-          ? {
-            team1_loners: editFields.team1_loners, team1_euchres: editFields.team1_euchres,
-            team2_loners: editFields.team2_loners, team2_euchres: editFields.team2_euchres,
-          }
-          : {}),
-      });
-      setGame({ ...game, ...updated });
-      // Reload the full game to get fresh participants
-      const full = await gamesApi.get(id);
-      setGame(full);
-      setEditing(false);
-    } catch (err) {
-      setEditError(err.response?.data?.error || 'Failed to save');
-    } finally {
-      setEditSaving(false);
-    }
+    await saveEdit({
+      t1_score: t1s,
+      t2_score: t2s,
+      // Correct the ball margin for 8-ball (server applies it to the loser).
+      ...(game.game_variant === 'eight_ball'
+        ? {
+          balls_remaining: editFields.balls_remaining === '' ? null : parseInt(editFields.balls_remaining),
+          eight_ball_end_condition: editFields.eight_ball_end_condition || null,
+        }
+        : {}),
+      ...(isEuchre
+        ? {
+          team1_loners: editFields.team1_loners, team1_euchres: editFields.team1_euchres,
+          team2_loners: editFields.team2_loners, team2_euchres: editFields.team2_euchres,
+        }
+        : {}),
+    });
   };
 
   if (loading) return <div className="text-center py-20 font-ui" style={{ color: 'var(--color-text-secondary)' }}>Loading...</div>;
@@ -165,12 +184,15 @@ export default function GameDetail() {
 
   const teamLabel = (players) => players.map((p) => p.display_name).join(' & ');
   // Euchre flourishes: per-team chips + whole-game line (🦨 skunk / 😬 nail-biter).
-  const euchreTeamChips = (team) => (team[0]
+  const teamChips = (team) => (stored ? statChips(stored, team) : euchreTeamChips(team));
+  const euchreTeamChips = (team) => (isEuchre && team[0]
     ? [lonerChip(team[0].loners || 0), euchreChip(team[0].euchres || 0)].filter(Boolean)
     : []);
   const euchreFlourish = isEuchre
     ? gameFlourish(Math.max(t1Score, t2Score), Math.min(t1Score, t2Score), teamLabel(t1Won ? team2 : team1))
     : null;
+  const flourishes = stored ? specialLines(stored, game.participants) : [euchreFlourish].filter(Boolean);
+  const isFfa = game.game_type === 'ffa';
 
   // Score cell: a number for rack/points games; "Winner" + the loser's
   // balls-left for win/loss-only games (single 8-ball, cutthroat, …).
@@ -219,10 +241,10 @@ export default function GameDetail() {
           <div className="flex items-center gap-2 mt-1">
             {/* For cutthroat the type IS the variant, so the 🔪 variant badge
                 below already says it — don't render a redundant "cutthroat" chip. */}
-            {game.game_type !== 'cutthroat' && sportFormats(sport).length > 1 && (
+            {game.game_type !== 'cutthroat' && gameTypes(sport).length > 1 && (
               <span className="px-2 py-0.5 rounded-full text-xs font-ui font-bold"
                 style={{ background: game.game_type === '1v1' ? '#DBEAFE' : '#F3E8FF', color: game.game_type === '1v1' ? '#1E40AF' : '#7E22CE' }}>
-                {game.game_type}
+                {stored ? formatLabel(sport, game.game_type) : game.game_type}
               </span>
             )}
             {variantLabel(game.game_variant) && (
@@ -241,7 +263,9 @@ export default function GameDetail() {
             imageUrl={`/og/game/${game.id}.png`}
             shareUrl={typeof window !== 'undefined' ? `${window.location.origin}${lp(`games/${game.id}`)}` : ''}
             title={`Game #${game.league_game_number ?? game.id} — ${leagueName || 'Games249'}`}
-            text={`${teamLabel(team1)} ${t1Score}–${t2Score} ${teamLabel(team2)}`}
+            text={isFfa
+              ? game.participants.map((p) => `${p.display_name} ${p.score}`).join(' · ')
+              : `${teamLabel(team1)} ${t1Score}–${t2Score} ${teamLabel(team2)}`}
             entityType="game"
           />
           {!!user?.is_admin && (
@@ -257,6 +281,13 @@ export default function GameDetail() {
 
       {/* Scoreboard */}
       <div className="card mb-5">
+        {isFfa ? (
+          <PlacesList
+            participants={game.participants}
+            cfg={stored}
+            renderName={(p) => <Link to={lp(`players/${p.user_id}`)} className="hover:underline">{p.display_name}</Link>}
+          />
+        ) : (
         <div className="grid grid-cols-3 text-center items-center gap-2">
           {/* Team 1 */}
           <div className={`px-2 py-4 rounded-xl ${t1Won ? 'bg-green-50' : ''}`}>
@@ -274,7 +305,7 @@ export default function GameDetail() {
             </div>
             {renderScore(t1Won)}
             {t1Won && <div className="text-2xl mt-1">🏆</div>}
-            {isEuchre && <div className="flex justify-center"><TeamChips chips={euchreTeamChips(team1)} /></div>}
+            <div className="flex justify-center"><TeamChips chips={teamChips(team1)} /></div>
           </div>
 
           {/* VS */}
@@ -327,20 +358,24 @@ export default function GameDetail() {
                 </div>
                 {renderScore(!t1Won)}
                 {!t1Won && <div className="text-2xl mt-1">🏆</div>}
-                {isEuchre && <div className="flex justify-center"><TeamChips chips={euchreTeamChips(team2)} /></div>}
+                <div className="flex justify-center"><TeamChips chips={teamChips(team2)} /></div>
               </>
             )}
           </div>
         </div>
+        )}
 
-        {euchreFlourish && (
-          <div className="flex justify-center mt-4 pt-3 border-t" style={{ borderColor: 'var(--color-border)' }}>
+        {flourishes.length > 0 && (
+          <div className="flex justify-center flex-wrap gap-2 mt-4 pt-3 border-t" style={{ borderColor: 'var(--color-border)' }}>
+            {flourishes.map((line) => (
             <span
+              key={line}
               className="px-3 py-1 rounded-full text-sm font-ui font-bold"
               style={{ background: 'color-mix(in srgb, var(--color-primary) 12%, transparent)', color: 'var(--color-primary)' }}
             >
-              {euchreFlourish}
+              {line}
             </span>
+            ))}
           </div>
         )}
 
@@ -427,6 +462,15 @@ export default function GameDetail() {
                 {editVenues.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
               </select>
             </div>
+            {stored ? (
+              <StoredScoreEntry
+                cfg={stored}
+                gameType={game.game_type}
+                sides={editSides}
+                onChange={setEditSides}
+                nameOf={(uid) => game.participants.find((p) => p.user_id === uid)?.display_name}
+              />
+            ) : (
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-ui font-semibold mb-1" style={{ color: 'var(--color-primary)' }}>
@@ -463,6 +507,7 @@ export default function GameDetail() {
                 />
               </div>
             </div>
+            )}
             {isEuchre && (
               <div className="p-3 rounded-xl border" style={{ borderColor: 'var(--color-border)', background: 'var(--color-surface)' }}>
                 <div className="text-xs font-ui font-semibold mb-2" style={{ color: 'var(--color-text-secondary)' }}>
@@ -538,7 +583,7 @@ export default function GameDetail() {
             )}
             <div className="flex gap-2">
               <button onClick={() => setEditing(false)} className="btn btn-ghost flex-1">Cancel</button>
-              <button onClick={handleEditSave} disabled={editSaving} className="btn btn-primary flex-1">
+              <button onClick={handleEditSave} disabled={editSaving || (!!stored && !!sidesError(stored, game.game_type, editSides))} className="btn btn-primary flex-1">
                 {editSaving ? 'Saving...' : '💾 Save Changes'}
               </button>
             </div>

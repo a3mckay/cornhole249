@@ -4,7 +4,10 @@ import { matchesApi, gamesApi } from '../api';
 import { useLeaguePath, useLeague } from '../contexts/LeagueContext';
 import EuchreScoreEntry, { EMPTY_EUCHRE, euchreScores, euchreEntryError } from '../components/EuchreScoreEntry';
 import { gameFlourish } from '../lib/euchre';
-import { variantLabel } from '../sports';
+import { variantLabel, customGame } from '../sports';
+import StoredScoreEntry from '../components/StoredScoreEntry';
+import { sidesFromParticipants, sidesError, sidesPayload } from '../lib/gameEntry';
+import { specialLines } from '../lib/gameScoring';
 
 // Match detail (ROADMAP WS-G): running score + rack-by-rack log of a best-of-N
 // series between two fixed sides. Log each rack inline — pick the winner (and,
@@ -20,6 +23,8 @@ export default function MatchDetail() {
   // Euchre games carry a real score (who won + losing team's points); pool
   // logs racks; everything else logs games.
   const isEuchre = sport === 'euchre';
+  const stored = customGame(sport); // Cribbage and other stored games
+  const [sides, setSides] = useState([]);
   const unit = sport === 'pool' ? 'rack' : 'game';
   const Unit = unit[0].toUpperCase() + unit.slice(1);
   const [euchre, setEuchre] = useState(EMPTY_EUCHRE);
@@ -33,6 +38,14 @@ export default function MatchDetail() {
 
   const load = () => matchesApi.get(id).then(setMatch).catch(() => setMatch(null)).finally(() => setLoading(false));
   useEffect(() => { load(); /* eslint-disable-next-line */ }, [id]);
+
+  // One row per side, players fixed. Runs again (blank) after each logged game.
+  useEffect(() => {
+    if (!stored || !match) return;
+    const seats = [match.side1_players, match.side2_players]
+      .flatMap((players, i) => (players || []).map((p) => ({ user_id: p.id, team: i + 1 })));
+    setSides(sidesFromParticipants(stored, match.game_type, seats));
+  }, [match, stored?.key]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (loading) return <div className="text-center py-20 font-ui" style={{ color: 'var(--color-text-secondary)' }}>Loading…</div>;
   if (!match) return <div className="text-center py-20 font-ui" style={{ color: 'var(--color-text-secondary)' }}>Match not found.</div>;
@@ -52,19 +65,27 @@ export default function MatchDetail() {
     const l = (g.participants || []).find((p) => !p.is_winner && p.balls_remaining != null);
     return l ? l.balls_remaining : null;
   };
-  // Euchre: "10–6", plus 🦨 / 😬 when it applies.
-  const euchreLine = (g) => {
+  // "10–6", plus 🦨 / 😬 when it applies.
+  const scoreLine = (g) => {
     const parts = g.participants || [];
     const w = parts.find((p) => p.is_winner);
     const l = parts.find((p) => !p.is_winner);
     if (!w || !l || w.score == null || l.score == null) return null;
-    const flourish = gameFlourish(w.score, l.score, '');
+    const flourish = stored
+      ? specialLines(stored, parts).join(' · ')
+      : gameFlourish(w.score, l.score, '');
     return `${w.score}–${l.score}${flourish ? ` · ${flourish}` : ''}`;
   };
-  const canLog = isEuchre ? !euchreEntryError(euchre, {}) : !!winnerSide;
+  // The format can be switched off for new games while a series is under way.
+  const entryError = stored
+    ? sidesError(stored, match.game_type, sides)
+    : (isEuchre ? euchreEntryError(euchre, {}) : null);
+  const canLog = stored || isEuchre ? !entryError : !!winnerSide;
 
   const logRack = async () => {
-    if (isEuchre) {
+    if (stored) {
+      if (entryError) { setError(entryError); return; }
+    } else if (isEuchre) {
       const err = euchreEntryError(euchre, { team1: sideName(match.side1_players), team2: sideName(match.side2_players) });
       if (err) { setError(err); return; }
     } else if (!winnerSide) { setError(`Pick who won the ${unit}.`); return; }
@@ -83,7 +104,7 @@ export default function MatchDetail() {
         game_type: match.game_type,
         game_variant: match.game_variant || null,
         match_id: match.id,
-        team1, team2,
+        ...(stored ? sidesPayload(match.game_type, sides) : { team1, team2 }),
         ...(isEightBall && balls !== '' ? { balls_remaining: parseInt(balls) } : {}),
       });
       setWinnerSide(null); setBalls(''); setEuchre(EMPTY_EUCHRE);
@@ -131,7 +152,20 @@ export default function MatchDetail() {
       {/* Log a rack (open matches only) */}
       {isOpen && (
         <div className="card mb-4">
-          {isEuchre ? (
+          {stored ? (
+            <>
+              <div className="text-sm font-ui font-bold mb-2 uppercase tracking-wide" style={{ color: 'var(--color-text-secondary)' }}>Log a game</div>
+              {sides.length > 0 && (
+                <StoredScoreEntry
+                  cfg={stored}
+                  gameType={match.game_type}
+                  sides={sides}
+                  onChange={(v) => { setSides(v); setError(''); }}
+                  nameOf={(uid) => [...(match.side1_players || []), ...(match.side2_players || [])].find((p) => p.id === uid)?.display_name}
+                />
+              )}
+            </>
+          ) : isEuchre ? (
             <>
               <div className="text-sm font-ui font-bold mb-2 uppercase tracking-wide" style={{ color: 'var(--color-text-secondary)' }}>Log a game</div>
               <EuchreScoreEntry
@@ -187,7 +221,7 @@ export default function MatchDetail() {
                     <span style={{ color: 'var(--color-text-primary)' }}>🏆 {sideName(winnerPlayers)}</span>
                   </span>
                   {bills != null && <span className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>by {bills} ball{bills === 1 ? '' : 's'}</span>}
-                  {isEuchre && euchreLine(g) && <span className="text-xs font-semibold" style={{ color: 'var(--color-text-secondary)' }}>{euchreLine(g)}</span>}
+                  {(stored || isEuchre) && scoreLine(g) && <span className="text-xs font-semibold text-right" style={{ color: 'var(--color-text-secondary)' }}>{scoreLine(g)}</span>}
                 </li>
               );
             })}

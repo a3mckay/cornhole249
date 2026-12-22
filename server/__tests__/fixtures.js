@@ -50,6 +50,8 @@ const SCHEMA_SQL = `
     race_to_target INTEGER,
     -- migration 027: euchre house rules
     house_rules_json TEXT,
+    -- migration 028: a stored game's league settings
+    sport_settings_json TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
   INSERT OR IGNORE INTO leagues (id, slug, name, plan) VALUES (1, 'cornhole249', 'Cornhole249', 'pro');
@@ -133,8 +135,33 @@ const SCHEMA_SQL = `
     eight_ball_end_condition TEXT,
     -- migration 023: match/series this game belongs to (NULL = standalone)
     match_id INTEGER,
+    -- migration 028: what a stored game was logged under
+    sport_version INTEGER,
+    sport_settings_json TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
+  -- migration 028: games stored in the database + their per-game stats
+  CREATE TABLE IF NOT EXISTS sports (
+    key TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'private',
+    created_by_user_id INTEGER,
+    definition_json TEXT NOT NULL,
+    version INTEGER NOT NULL DEFAULT 1,
+    review_notes TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE TABLE IF NOT EXISTS game_stats (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    game_id INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+    team INTEGER NOT NULL,
+    user_id INTEGER,
+    stat_key TEXT NOT NULL,
+    value INTEGER NOT NULL
+  );
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_game_stats_owner
+    ON game_stats (game_id, team, COALESCE(user_id, 0), stat_key);
   CREATE TABLE IF NOT EXISTS game_participants (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     game_id INTEGER NOT NULL,
@@ -144,7 +171,8 @@ const SCHEMA_SQL = `
     is_winner INTEGER NOT NULL DEFAULT 0,
     -- migration 020: balls left on table for loser (pool ELO margin)
     balls_remaining INTEGER,
-    -- migration 025: cutthroat finish order (1=winner, 2=runner-up, 3=last)
+    -- migration 025: cutthroat finish order (1=winner, 2=runner-up, 3=last);
+    -- 028 widens it to 1..12 for free-for-all games
     placement INTEGER,
     -- migration 027: euchre per-team counts (NULL off-euchre / not recorded)
     loners INTEGER,
@@ -279,6 +307,14 @@ function getTestDb() {
   return _db;
 }
 
+// Put a stored game (default: Cribbage, as migration 028 does) in a test DB and
+// load it into the server's registry.
+async function installStoredGame(rawDb, db, def = require('../lib/games/cribbage'), status = 'public') {
+  rawDb.prepare('INSERT OR REPLACE INTO sports (key, name, status, definition_json) VALUES (?, ?, ?, ?)')
+    .run(def.key, def.name, status, JSON.stringify(def));
+  await require('../lib/storedGames').loadStoredGames(db);
+}
+
 // Synchronous helper — uses the raw better-sqlite3 API for test data setup.
 function createUser(overrides = {}) {
   const rawDb = getRawDb();
@@ -332,4 +368,4 @@ function createParticipants(gameId, team1Users, team2Users, team1Score, team2Sco
   }
 }
 
-module.exports = { getRawDb, getTestDb, createUser, createGame, createParticipants, addLeagueMember, SCHEMA_SQL };
+module.exports = { getRawDb, getTestDb, createUser, createGame, createParticipants, addLeagueMember, installStoredGame, SCHEMA_SQL };

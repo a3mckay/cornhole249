@@ -5,7 +5,7 @@ import GameCard from '../components/GameCard';
 import DateStrip from '../components/DateStrip';
 import { useAuth } from '../hooks/useAuth';
 import { useLeaguePath, useLeague } from '../contexts/LeagueContext';
-import { sportFormats, formatLabel } from '../sports';
+import { gameTypes, formatLabel } from '../sports';
 
 const CURRENT_YEAR = new Date().getFullYear();
 const SEASONS = Array.from({ length: CURRENT_YEAR - 2023 }, (_, i) => CURRENT_YEAR - i);
@@ -58,14 +58,19 @@ function PendingGamesBanner({ user }) {
         const t2Score = t2[0]?.score ?? '?';
         const t1Names = t1.map((p) => p.display_name).join(' & ');
         const t2Names = t2.map((p) => p.display_name).join(' & ');
+        const places = g.game_type === 'ffa'
+          ? [...g.participants].sort((a, b) => a.placement - b.placement)
+          : null;
         return (
           <div key={g.id} className="rounded-xl p-3 flex items-center justify-between gap-3" style={{ background: 'rgba(255,255,255,0.7)' }}>
             <div className="flex-1 min-w-0">
               <div className="font-ui text-sm font-semibold" style={{ color: '#78350F' }}>
-                {t1Names} <span className="font-normal opacity-70">vs</span> {t2Names}
+                {places ? places.map((p) => p.display_name).join(', ') : (
+                  <>{t1Names} <span className="font-normal opacity-70">vs</span> {t2Names}</>
+                )}
               </div>
               <div className="font-ui text-sm tabular-nums" style={{ color: '#92400E' }}>
-                {t1Score} – {t2Score}
+                {places ? places.map((p) => p.score).join(' · ') : `${t1Score} – ${t2Score}`}
                 {g.status === 'disputed' && <span className="ml-2 text-xs font-semibold text-red-700">Disputed</span>}
               </div>
             </div>
@@ -101,7 +106,7 @@ export default function Games() {
   const lp = useLeaguePath();
   const { sport } = useLeague();
   // Format filter only makes sense when the sport plays more than one format.
-  const formats = sportFormats(sport);
+  const formats = gameTypes(sport);
   const [games, setGames] = useState([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);

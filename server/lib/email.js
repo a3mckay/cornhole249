@@ -589,7 +589,7 @@ async function sendDigestEmail({ to, name, userId, league, games, highlights, st
   const labels = { first: '1v1', firstType: null, second: '2v2', secondType: '2v2', ...(standingsLabels || {}) };
   // Accent links/buttons in the league's sport colour (cornhole = the original green).
   const { getSport } = require('./sports');
-  const accent = getSport(league.sport).accent.primary;
+  const { accent: { primary: accent }, custom } = getSport(league.sport);
   const { makeUnsubscribeToken } = require('../routes/digest');
   const token     = makeUnsubscribeToken(userId);
   const unsubUrl  = `${APP_URL}/unsubscribe?uid=${userId}&token=${token}`;
@@ -610,8 +610,23 @@ async function sendDigestEmail({ to, name, userId, league, games, highlights, st
     const t1 = game.teams[1] || [];
     const t2 = game.teams[2] || [];
     if (!t1.length || !t2.length) return '';
-    const score1 = t1.reduce((s, p) => s + (p.score || 0), 0);
-    const score2 = t2.reduce((s, p) => s + (p.score || 0), 0);
+    if (game.game_type === 'ffa') {
+      const rest = t2.map((p) => `${playerLabel([p])} <span style="color:#a06040;font-weight:700">${p.score}</span>`).join(', ');
+      return `
+      <tr>
+        <td style="padding:8px 0;border-bottom:1px solid #e8e0d0;font-family:sans-serif;font-size:14px;color:#3c2a1e">
+          <strong>${playerLabel(t1)}</strong>
+          <span style="color:${accent};font-weight:700">${t1[0].score}</span>, ${rest}
+        </td>
+        <td style="padding:8px 0;border-bottom:1px solid #e8e0d0;font-family:sans-serif;font-size:12px;color:#888;white-space:nowrap;text-align:right">
+          ${fmtDate(game.played_at)}
+        </td>
+      </tr>`;
+    }
+    // Stored games: teammates each carry the team's score, so don't add them up.
+    const sideScore = (side) => (custom ? side[0].score : side.reduce((s, p) => s + (p.score || 0), 0));
+    const score1 = sideScore(t1);
+    const score2 = sideScore(t2);
     const [winTeam, winScore, loseTeam, loseScore] =
       score1 >= score2
         ? [t1, score1, t2, score2]

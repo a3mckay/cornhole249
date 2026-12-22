@@ -1,3 +1,5 @@
+import { useSyncExternalStore } from 'react';
+
 /**
  * Client mirror of the sport-config registry (server/lib/sports.js).
  *
@@ -7,6 +9,9 @@
  * stays shared. Keep identity/accent fields in sync with the server registry.
  *
  * See MULTISPORT_MERGE_PLAN.md §2.2 / §2.4.
+ *
+ * Games stored in the database (Cribbage, …) aren't in this file: the server
+ * sends their config and it's registered below (GAME_CREATOR_PLAN.md §2.1).
  */
 
 export const SPORTS = {
@@ -118,8 +123,82 @@ export function earlyLossNote(condition, loserName, balls) {
   return null;
 }
 
+// ── Stored games ─────────────────────────────────────────────────────────────
+// Config objects from the server, same shape as SPORTS entries plus `custom`,
+// `gameTypes`, `scoring`, `specials`, `stats`, `rules`… A league's own config
+// (its formats and game length) replaces the public default while you're in it.
+
+const stored = new Map();
+let storedVersion = 0;
+const listeners = new Set();
+const changed = () => { storedVersion += 1; listeners.forEach((fn) => fn()); };
+
+/** Use this league's version of a stored game from now on. */
+export function registerSport(config) {
+  if (!config?.key || SPORTS[config.key]) return;
+  stored.set(config.key, config);
+  changed();
+}
+
+/** Add the public stored games, without replacing a league's own version. */
+export function registerPublicSports(configs) {
+  const fresh = (configs || []).filter((c) => c?.key && !SPORTS[c.key] && !stored.has(c.key));
+  if (!fresh.length) return;
+  fresh.forEach((c) => stored.set(c.key, c));
+  changed();
+}
+
+/** Every sport a league can be created for: built-in first, then stored games. */
+export function allSports() {
+  return [...Object.values(SPORTS), ...stored.values()];
+}
+
+/** Is this one of the sports that ships with the app? */
+export function isBuiltIn(key) {
+  return !!SPORTS[key];
+}
+
+/** Re-render when stored games arrive (for screens outside a league). */
+export function useStoredSports() {
+  return useSyncExternalStore(
+    (fn) => { listeners.add(fn); return () => listeners.delete(fn); },
+    () => storedVersion,
+  );
+}
+
+// A game we have no config for yet. Neutral on purpose: it must never borrow
+// Cornhole's name, rules or colours.
+function unknownSport(key) {
+  return {
+    key,
+    displayName: key.charAt(0).toUpperCase() + key.slice(1).replace(/_/g, ' '),
+    emoji: '🎲',
+    accent: { primary: '#475569', secondary: '#94A3B8' },
+    scoreModel: 'points',
+    outdoor: false,
+    formats: ['1v1', '2v2'],
+    formatLabels: { '1v1': 'Singles', '2v2': 'Doubles', ffa: 'Free-for-all', players: 'Players' },
+    scoringRules: false,
+    raceToTarget: false,
+    chrome: { navbar: '#1E293B', themeColor: '#1E293B' },
+    icons: { games: '🎲' },
+  };
+}
+
 export function getSport(key) {
-  return SPORTS[key] || SPORTS[DEFAULT_SPORT];
+  if (!key) return SPORTS[DEFAULT_SPORT];
+  return SPORTS[key] || stored.get(key) || unknownSport(key);
+}
+
+/** The full config of a stored game, or null for a built-in sport. */
+export function customGame(key) {
+  const s = getSport(key);
+  return s.custom ? s : null;
+}
+
+/** Everything the league can log: team formats, plus 'ffa' for stored games. */
+export function gameTypes(key) {
+  return getSport(key).gameTypes || sportFormats(key);
 }
 
 /** Team formats a sport plays, e.g. ['1v1','2v2'] or ['2v2'] (partners-only). */
@@ -143,8 +222,14 @@ export function formatLabel(key, format) {
  * keep the familiar 1v1 / 2v2 pair. Partners-only sports (no 1v1) get an
  * individual 'players' view (each person's record with any partner) plus the
  * existing pair view.
+ * Stored games get one view per format, then everyone's combined record.
  */
 export function standingsViews(key) {
+  const game = customGame(key);
+  if (game) {
+    if (game.gameTypes.length === 1) return game.gameTypes[0] === '2v2' ? ['players', '2v2'] : game.gameTypes;
+    return [...game.gameTypes, 'players'];
+  }
   return hasFormat(key, '1v1') ? ['1v1', '2v2'] : ['players', '2v2'];
 }
 

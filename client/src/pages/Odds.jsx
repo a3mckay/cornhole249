@@ -86,6 +86,14 @@ export default function Odds() {
     );
   };
 
+  if (!formats.length) {
+    return (
+      <div className="card max-w-xl mx-auto text-center py-12 font-ui" style={{ color: 'var(--color-text-secondary)' }}>
+        Odds compare two sides, and this league doesn't play a two-sided format.
+      </div>
+    );
+  }
+
   if (proGated) {
     return (
       <div className="max-w-sm mx-auto mt-16 text-center">

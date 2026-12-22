@@ -214,6 +214,7 @@ export const commentsApi = {
 // Standings
 export const standingsApi = {
   oneVone: (params) => api.get(`${leagueBase()}/standings/1v1`, { params }).then((r) => r.data),
+  ffa: (params) => api.get(`${leagueBase()}/standings/ffa`, { params }).then((r) => r.data),
   twoVtwo: (params) => api.get(`${leagueBase()}/standings/2v2`, { params }).then((r) => r.data),
   cutthroat: (params) => api.get(`${leagueBase()}/standings/cutthroat`, { params }).then((r) => r.data),
   // Individual records across every game in the league (any format, any
@@ -297,6 +298,11 @@ export const adminApi = {
   migrationStatus: () => api.get('/admin/migration-status').then((r) => r.data),
   emailStatus: () => api.get('/admin/email-status').then((r) => r.data),
   testEmail: () => api.post('/admin/test-email').then((r) => r.data),
+};
+
+// Stored games anyone can start a league with (global)
+export const sportsApi = {
+  list: () => api.get('/sports').then((r) => r.data),
 };
 
 // Leagues (global — not league-scoped)

@@ -41,6 +41,23 @@ function Avatar({ name, avatarUrl, size = 10 }) {
 }
 
 function GameRow({ game }) {
+  // Free-for-all: everyone's score, best finish first.
+  if (game.places) {
+    return (
+      <div className="px-3 py-2 rounded-xl text-sm font-ui flex items-start justify-between gap-3" style={{ background: 'var(--color-bg)' }}>
+        <span style={{ color: 'var(--color-text-secondary)' }}>
+          {game.places.map((p, i) => (
+            <span key={p.display_name} style={p.placement === 1 ? { color: 'var(--color-text-primary)', fontWeight: 700 } : undefined}>
+              {i > 0 ? ' · ' : ''}{p.display_name} {p.score}
+            </span>
+          ))}
+        </span>
+        <span className="text-xs flex-shrink-0" style={{ color: 'var(--color-text-secondary)' }}>
+          {new Date(game.played_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
+        </span>
+      </div>
+    );
+  }
   const team1Names = game.team1.map((p) => p.display_name).join(' & ');
   const team2Names = game.team2.map((p) => p.display_name).join(' & ');
   const isTeam1Winner = game.winner_team === 1;

@@ -4,7 +4,8 @@ import { statsApi } from '../api';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell } from 'recharts';
 import UpgradeModal from '../components/UpgradeModal';
 import { useLeague, useLeaguePath } from '../contexts/LeagueContext';
-import { sportFormats, formatLabel, getSport } from '../sports';
+import GameStatLeaders from '../components/GameStatLeaders';
+import { sportFormats, gameTypes, formatLabel, getSport, customGame } from '../sports';
 
 const CURRENT_YEAR = new Date().getFullYear();
 
@@ -33,8 +34,11 @@ export default function Stats() {
   const lp = useLeaguePath();
   // Format toggles follow the sport: a partners-only sport has one format, so
   // its All/1v1/2v2 filter and the rivalries toggle disappear.
-  const formats = sportFormats(sport);
+  // `formats` is everything the league logs; rivalries need two sides.
+  const formats = gameTypes(sport);
+  const rivalFormats = sportFormats(sport);
   const multiFormat = formats.length > 1;
+  const game = customGame(sport);
   const [showUpgrade, setShowUpgrade] = useState(false);
   const [seasonMode, setSeasonMode] = useState('current'); // 'current' | 'alltime'
   const [gameType, setGameType] = useState('all'); // 'all' | '1v1' | '2v2' — filters Rankings + Streaks
@@ -46,10 +50,10 @@ export default function Stats() {
   const [eloLeaders, setEloLeaders] = useState([]);
   const [weatherPerformers, setWeatherPerformers] = useState([]);
   const [rivals, setRivals] = useState([]);
-  const [rivalsType, setRivalsType] = useState(formats[0]);
+  const [rivalsType, setRivalsType] = useState(rivalFormats[0]);
   // The sport loads asynchronously — snap the toggles back to a valid format.
   useEffect(() => {
-    if (!formats.includes(rivalsType)) setRivalsType(formats[0]);
+    if (!rivalFormats.includes(rivalsType)) setRivalsType(rivalFormats[0]);
     if (gameType !== 'all' && !formats.includes(gameType)) setGameType('all');
   }, [formats.join(',')]); // eslint-disable-line react-hooks/exhaustive-deps
   const [loading, setLoading] = useState(true);
@@ -101,6 +105,7 @@ export default function Stats() {
   // Rivals fetched independently — not season-filtered, but re-fetches on type change
   useEffect(() => {
     setRivals([]);
+    if (!rivalsType) return;
     statsApi.rivals({ type: rivalsType }).catch(() => []).then(setRivals);
   }, [rivalsType]);
 
@@ -187,7 +192,7 @@ export default function Stats() {
       </div>
       {gameType !== 'all' && (
         <p className="font-ui text-xs -mt-4 mb-6" style={{ color: 'var(--color-text-secondary)' }}>
-          Showing {formatLabel(sport, gameType)} only — applies to Player Rankings & Streaks.
+          Showing {formatLabel(sport, gameType)} only — applies to Player Rankings{game ? `, Streaks & ${game.displayName} Leaders` : ' & Streaks'}.
         </p>
       )}
 
@@ -305,6 +310,9 @@ export default function Stats() {
             )}
           </div>
 
+          {/* Stored games: skunk / 29-hand leaders */}
+          {game && <GameStatLeaders cfg={game} season={season} type={typeParam.type} />}
+
           {/* Loners & Euchres — partnership totals (euchre only) */}
           {hasLonersEuchres && (
             <div className="card">
@@ -407,7 +415,7 @@ export default function Stats() {
                 🎯 Clutch Factor
               </h2>
               <div className="text-xs font-ui mb-3" style={{ color: 'var(--color-text-secondary)' }}>
-                Win% in games decided by ≤3 points (min 2 close games)
+                Win% in games decided by ≤{game ? game.scoring.close : 3} points (min 2 close games)
               </div>
               <div className="flex flex-col gap-2">
                 {clutch.map((c, i) => (
@@ -534,15 +542,16 @@ export default function Stats() {
             </div>
           )}
 
-          {/* 8. Top Rivalries */}
+          {/* 8. Top Rivalries (needs a two-sided format) */}
+          {rivalFormats.length > 0 && (
           <div className="card">
             <div className="flex items-center justify-between mb-4">
               <h2 className="font-display text-2xl" style={{ color: 'var(--color-text-primary)' }}>
                 ⚔️ Top Rivalries
               </h2>
-              {multiFormat && (
+              {rivalFormats.length > 1 && (
               <div className="flex rounded-full overflow-hidden border" style={{ borderColor: 'var(--color-border)' }}>
-                {formats.map((t) => (
+                {rivalFormats.map((t) => (
                   <button
                     key={t}
                     onClick={() => setRivalsType(t)}
@@ -649,6 +658,7 @@ export default function Stats() {
               )}
             </div>
           </div>
+          )}
 
         </div>
       )}

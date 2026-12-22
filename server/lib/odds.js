@@ -1,6 +1,6 @@
 const { winProbability, expectedScore } = require('./elo');
 const { getDb, sql } = require('../db');
-const { DEFAULT_SPORT } = require('./sports');
+const { DEFAULT_SPORT, isStoredSport } = require('./sports');
 const { getSportRating } = require('./sportRatings');
 
 /**
@@ -34,6 +34,7 @@ async function calculateOdds(team1Ids, team2Ids, sport = DEFAULT_SPORT) {
     for (const p of [...team1Players, ...team2Players]) {
       const r = await getSportRating(db, p.id, sport);
       if (r != null) p.elo_rating = r;
+      else if (isStoredSport(sport)) p.elo_rating = 1000;
     }
   }
 
@@ -119,6 +120,7 @@ async function calculateCutthroatOdds(playerIds, sport = DEFAULT_SPORT) {
     for (const p of players) {
       const r = await getSportRating(db, p.id, sport);
       if (r != null) p.elo_rating = r;
+      else if (isStoredSport(sport)) p.elo_rating = 1000;
     }
   }
 

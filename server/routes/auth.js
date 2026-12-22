@@ -513,7 +513,7 @@ router.get('/my-data', async (req, res) => {
       .select([
         'g.id as game_id', 'g.game_type', 'g.played_at', 'g.season',
         'l.name as league_name', 'l.slug as league_slug',
-        'gp.team', 'gp.score', 'gp.is_winner',
+        'l.sport', 'gp.team', 'gp.score', 'gp.is_winner', 'gp.placement',
       ])
       .where('gp.user_id', '=', userId)
       .orderBy('g.played_at', 'desc')

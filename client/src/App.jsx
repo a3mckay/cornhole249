@@ -2,7 +2,8 @@ import React, { useState, useEffect, Suspense } from 'react';
 import { Routes, Route, Navigate, Link, useLocation, useSearchParams } from 'react-router-dom';
 import { AuthProvider, useAuth } from './hooks/useAuth';
 import { LeagueProvider } from './contexts/LeagueContext';
-import { authApi } from './api';
+import { authApi, sportsApi } from './api';
+import { registerPublicSports } from './sports';
 import { pageview } from './lib/analytics';
 import Navbar from './components/Navbar';
 import BottomNav from './components/BottomNav';
@@ -40,6 +41,12 @@ const GameDetail  = lazyWithReload(loadGameDetail);
 const MatchNew    = lazyWithReload(loadMatchNew);
 const MatchDetail = lazyWithReload(loadMatchDetail);
 const PREFETCH_ON_IDLE = [loadGameDetail, loadMatchNew, loadMatchDetail, loadStandings];
+
+/** Stored games (Cribbage, …): names and icons for the league switcher, House and Create League. */
+function StoredSportsLoader() {
+  useEffect(() => { sportsApi.list().then(registerPublicSports).catch(() => {}); }, []);
+  return null;
+}
 
 function PrefetchChunks() {
   useEffect(() => {
@@ -223,6 +230,7 @@ export default function App() {
     <AuthProvider>
       <PostHogPageView />
       <PrefetchChunks />
+      <StoredSportsLoader />
       <ReferralCapture />
       <div className="min-h-screen" style={{ backgroundColor: 'var(--color-bg)' }}>
         <EmailVerificationBanner />

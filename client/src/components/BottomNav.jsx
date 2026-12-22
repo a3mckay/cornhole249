@@ -2,7 +2,7 @@ import React from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import { leaguePath } from '../contexts/LeagueContext';
 import { useAuth } from '../hooks/useAuth';
-import { getSport } from '../sports';
+import { getSport, useStoredSports } from '../sports';
 
 // Line-drawn sport icons for the bar, in the same style as the tab icons
 // below so they follow its colours (cream idle, gold active). An emoji keeps
@@ -58,6 +58,7 @@ const TAB_DEFS = [
 export default function BottomNav() {
   const { pathname } = useLocation();
   const { leagues } = useAuth();
+  useStoredSports(); // a stored game's icon arrives after the first render
 
   // BottomNav renders globally — OUTSIDE the per-route LeagueProvider — so
   // useLeague() would always hand back the default cornhole249 context, sending

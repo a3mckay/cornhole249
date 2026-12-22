@@ -8,7 +8,7 @@
  */
 
 const { sql } = require('../db');
-const { DEFAULT_SPORT } = require('./sports');
+const { DEFAULT_SPORT, isStoredSport } = require('./sports');
 const { recalculateAllElosBySport } = require('./elo');
 
 /**
@@ -64,8 +64,12 @@ async function getSportRating(db, userId, sport) {
 // for cornhole, emit the exact original `u.elo_rating` snippets so cornhole
 // queries are byte-identical (no join, no COALESCE, same GROUP BY). Each query
 // must alias the users table `u` and (when non-cornhole) the ratings table `usr`.
-const eloExpr = (leagueSport) =>
-  leagueSport === DEFAULT_SPORT ? sql`u.elo_rating` : sql`COALESCE(usr.rating, u.elo_rating)`;
+// Stored games fall back to the 1000 starting rating: a new Cribbage player
+// shouldn't open on their Cornhole number.
+const eloExpr = (leagueSport) => {
+  if (leagueSport === DEFAULT_SPORT) return sql`u.elo_rating`;
+  return isStoredSport(leagueSport) ? sql`COALESCE(usr.rating, 1000)` : sql`COALESCE(usr.rating, u.elo_rating)`;
+};
 const eloJoin = (leagueSport) =>
   leagueSport === DEFAULT_SPORT
     ? sql``
@@ -86,7 +90,17 @@ async function applySportElo(db, req, users) {
     if (!u) continue;
     const r = await getSportRating(db, u.id, leagueSport);
     if (r != null) u.elo_rating = r;
+    else if (isStoredSport(leagueSport)) u.elo_rating = 1000;
   }
+}
+
+/**
+ * Full rebuilds count every game in the hand-built sports, including ones still
+ * waiting for approval (long-standing behaviour). Stored games count official
+ * results only, the same as when a game is logged.
+ */
+function countsForRating(sport, game) {
+  return !isStoredSport(sport) || game.status === 'official' || game.status == null;
 }
 
 /**
@@ -98,12 +112,13 @@ async function applySportElo(db, req, users) {
  * their last rating (the recalc only writes players who appear in a game).
  */
 async function recomputeAllSportRatings(db) {
-  const { rows: games } = await sql`SELECT * FROM games ORDER BY played_at ASC`.execute(db);
-  if (!games.length) return { players: 0, sports: 0 };
+  const { rows: allGames } = await sql`SELECT * FROM games ORDER BY played_at ASC`.execute(db);
+  if (!allGames.length) return { players: 0, sports: 0 };
   const { rows: participants } = await sql`SELECT * FROM game_participants`.execute(db);
   const { rows: leagueRows } = await sql`SELECT id, sport FROM leagues`.execute(db);
   const sportByLeague = new Map(leagueRows.map((l) => [l.id, l.sport]));
   const resolveSport = (game) => sportByLeague.get(game.league_id) || DEFAULT_SPORT;
+  const games = allGames.filter((g) => countsForRating(resolveSport(g), g));
   const bySport = recalculateAllElosBySport(games, participants, resolveSport);
   await persistSportRatings(db, bySport);
   return {
