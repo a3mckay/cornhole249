@@ -5,12 +5,15 @@ import GameCard from '../components/GameCard';
 import DateStrip from '../components/DateStrip';
 import { useAuth } from '../hooks/useAuth';
 import { useLeaguePath, useLeague } from '../contexts/LeagueContext';
-import { gameTypes, formatLabel } from '../sports';
+import { gameTypes, formatLabel, customGame } from '../sports';
+import { gameSides, hasScores, placeLabel } from '../lib/gameScoring';
 
 const CURRENT_YEAR = new Date().getFullYear();
 const SEASONS = Array.from({ length: CURRENT_YEAR - 2023 }, (_, i) => CURRENT_YEAR - i);
 
 function PendingGamesBanner({ user }) {
+  const cfg = customGame(useLeague().sport);
+  const scored = !cfg || hasScores(cfg);
   const [pending, setPending] = useState([]);
   const [actioning, setActioning] = useState(null);
 
@@ -54,10 +57,12 @@ function PendingGamesBanner({ user }) {
       {pending.map((g) => {
         const t1 = g.participants.filter((p) => p.team === 1);
         const t2 = g.participants.filter((p) => p.team === 2);
-        const t1Score = t1[0]?.score ?? '?';
-        const t2Score = t2[0]?.score ?? '?';
-        const t1Names = t1.map((p) => p.display_name).join(' & ');
-        const t2Names = t2.map((p) => p.display_name).join(' & ');
+        const { sides: [one, two], winner } = gameSides(g, cfg);
+        const t1Score = cfg ? one.score : t1[0]?.score ?? '?';
+        const t2Score = cfg ? two.score : t2[0]?.score ?? '?';
+        const t1Names = cfg ? one.name : t1.map((p) => p.display_name).join(' & ');
+        const t2Names = cfg ? two.name : t2.map((p) => p.display_name).join(' & ');
+        const outcome = scored ? `${t1Score} – ${t2Score}` : winner === 0 ? 'Draw' : `${winner === 1 ? t1Names : t2Names} won`;
         const places = g.game_type === 'ffa'
           ? [...g.participants].sort((a, b) => a.placement - b.placement)
           : null;
@@ -70,7 +75,7 @@ function PendingGamesBanner({ user }) {
                 )}
               </div>
               <div className="font-ui text-sm tabular-nums" style={{ color: '#92400E' }}>
-                {places ? places.map((p) => p.score).join(' · ') : `${t1Score} – ${t2Score}`}
+                {places ? places.map((p) => (scored ? p.score : placeLabel(p.placement))).join(' · ') : outcome}
                 {g.status === 'disputed' && <span className="ml-2 text-xs font-semibold text-red-700">Disputed</span>}
               </div>
             </div>

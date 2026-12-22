@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { useLeaguePath } from '../contexts/LeagueContext';
+import { pluralName } from '../lib/gameScoring';
 
 /**
  * Horizontal scroller with a "more this way →" fade on its right edge. The
@@ -54,7 +55,7 @@ function Last5Dots({ last5 }) {
         <div
           key={i}
           className="w-3 h-3 rounded-full"
-          style={{ background: result === 'W' ? 'var(--color-win)' : 'var(--color-loss)' }}
+          style={{ background: result === 'W' ? 'var(--color-win)' : result === 'D' ? 'var(--color-draw)' : 'var(--color-loss)' }}
           title={result}
         />
       ))}
@@ -107,9 +108,18 @@ const FFA_COLS = [
 /** A stored game's own columns (🦨), straight after Win%. */
 const withSpecials = (cols, game) => cols.flatMap((c) => (c.key === 'win_pct'
   ? [c, ...game.specials.filter((s) => s.column).map((s) => ({
-    key: `stat:${s.key}`, stat: s.key, label: s.emoji, title: `${s.name}s given`,
+    key: `stat:${s.key}`, stat: s.key, label: s.emoji, title: `${pluralName(s.name)} given`,
   }))]
   : [c]));
+
+/** A stored game's columns: a D column if draws can happen, nothing that needs scores if there are none. */
+const colsFor = (game, type, named) => withSpecials(type === 'ffa' ? FFA_COLS : FULL_COLS, game)
+  .filter((c) => game.scoreModel !== 'result' || !['plus_minus', 'avg_score'].includes(c.key))
+  .flatMap((c) => (game.scoring.ties && c.key === (type === 'ffa' ? 'wins' : 'losses')
+    ? [c, type === 'ffa' ? { key: 'draws', label: 'T-1st', title: 'Shared first' } : { key: 'draws', label: 'D', title: 'Draws' }]
+    : [c]))
+  .filter((c) => !named || !c.stat)
+  .map((c) => (named && c.key === 'name' ? { ...c, label: 'Team' } : c));
 
 const valueOf = (row, key) => (key.startsWith('stat:') ? row.stats?.[key.slice(5)] : row[key]) ?? 0;
 
@@ -138,7 +148,7 @@ function Cell({ col, row }) {
 export default function StandingsTable({ data, type = '1v1', cutthroat = false, showSkunks = false, game = null }) {
   let COLS = FULL_COLS;
   if (cutthroat) COLS = CUTTHROAT_COLS;
-  else if (game) COLS = withSpecials(type === 'ffa' ? FFA_COLS : FULL_COLS, game);
+  else if (game) COLS = colsFor(game, type, type === 'team' && game.team?.named);
   else if (showSkunks) {
     COLS = FULL_COLS.flatMap((c) => (c.key === 'plus_minus'
       ? [{ key: 'skunks', label: '🦨', title: 'Skunks: wins where the other team never scored' }, c]
@@ -146,6 +156,7 @@ export default function StandingsTable({ data, type = '1v1', cutthroat = false, 
   }
   // Pair rows (2v2 partnerships) vs individual rows ('1v1', 'players', cutthroat).
   const isPairs = type === '2v2';
+  const nameOf = (r) => (isPairs ? r.players?.map((p) => p.display_name).join(' & ') : r.team_id ? r.name : r.display_name) ?? '';
   const lp = useLeaguePath();
   const [sortKey, setSortKey] = useState('pts');
   const [sortDir, setSortDir] = useState('desc');
@@ -165,8 +176,7 @@ export default function StandingsTable({ data, type = '1v1', cutthroat = false, 
   const sorted = [...data].sort((a, b) => {
     if (sortKey === 'name') {
       // Guard against mismatched data/type during the brief transitional render
-      const aName = (isPairs ? (a.players?.map((p) => p.display_name).join(' & ')) : a.display_name) ?? '';
-      const bName = (isPairs ? (b.players?.map((p) => p.display_name).join(' & ')) : b.display_name) ?? '';
+      const [aName, bName] = [nameOf(a), nameOf(b)];
       return sortDir === 'asc' ? aName.localeCompare(bName) : bName.localeCompare(aName);
     }
     if (sortKey === 'streak') {
@@ -204,13 +214,17 @@ export default function StandingsTable({ data, type = '1v1', cutthroat = false, 
             const isTopThree = i < 3;
             return (
               <tr
-                key={row.user_id || row.key}
+                key={row.team_id || row.user_id || row.key}
                 className="border-t border-white/10 transition-colors"
                 style={isTopThree ? { background: 'rgba(212,176,23,0.08)' } : undefined}
               >
                 <td className="px-3 py-2 font-display text-lg opacity-70">{i + 1}</td>
                 <td className="px-3 py-2">
-                  {!isPairs ? (
+                  {row.team_id ? (
+                    <Link to={lp(`teams/${row.team_id}`)} state={{ from: 'standings' }} className="font-semibold hover:opacity-80">
+                      {row.name}{i === 0 && ' 👑'}
+                    </Link>
+                  ) : !isPairs ? (
                     <Link
                       to={lp(`players/${row.user_id}`)}
                       className="flex items-center gap-2 hover:opacity-80"
@@ -279,7 +293,7 @@ function StreakBadge({ streak }) {
   return (
     <span
       className={`inline-block px-2 py-0.5 rounded-full text-xs font-ui font-bold ${isPulsing ? 'streak-pulse' : ''}`}
-      style={{ background: isWin ? 'var(--color-win)' : 'var(--color-loss)', color: 'white' }}
+      style={{ background: isWin ? 'var(--color-win)' : streak.startsWith('D') ? 'var(--color-draw)' : 'var(--color-loss)', color: 'white' }}
     >
       {streak}
     </span>
@@ -296,5 +310,5 @@ function parseStreak(streak) {
   if (!streak) return 0;
   const isWin = streak.startsWith('W');
   const count = parseInt(streak.slice(1)) || 0;
-  return isWin ? count : -count;
+  return isWin ? count : streak.startsWith('D') ? 0 : -count;
 }

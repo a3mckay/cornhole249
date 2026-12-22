@@ -2,7 +2,8 @@ const express = require('express');
 const router = express.Router();
 const { getDb, sql } = require('../db');
 const { requireAuth } = require('../middleware/auth');
-const { DEFAULT_SPORT, isStoredSport } = require('../lib/sports');
+const { DEFAULT_SPORT, isStoredSport, leagueSport } = require('../lib/sports');
+const { record, bestAndWorst, sqlDraws } = require('../lib/record');
 const { playerStatTotals } = require('../lib/storedGames');
 // Per-sport Elo: users.elo_rating is the cornhole mirror, so other sports read
 // user_sport_ratings. For cornhole these emit the original `u.elo_rating`.
@@ -55,14 +56,18 @@ router.get('/:id', async (req, res) => {
     const typeCond = type === '1v1' ? sql`AND g.game_type = '1v1'`
       : type === '2v2' ? sql`AND g.game_type = '2v2'`
       : type === 'ffa' ? sql`AND g.game_type = 'ffa'`
+      : type === 'team' ? sql`AND g.game_type = 'team'`
       : sql``;
+
+    // Fewest points wins: keep "good is positive" in the differential.
+    const low = !!leagueId && leagueSport(req.league).result === 'low';
 
     // Career stats (joined to games so league/type scoping applies)
     const { rows: statsRows } = await sql`
       SELECT
         COUNT(*) as gp,
         SUM(gp.is_winner) as wins,
-        COUNT(*) - SUM(gp.is_winner) as losses
+        ${sqlDraws} as draws
       FROM game_participants gp
       JOIN games g ON gp.game_id = g.id
       WHERE gp.user_id = ${userId} ${leagueCond} ${typeCond}
@@ -71,11 +76,11 @@ router.get('/:id', async (req, res) => {
 
     // Point differential (MAX avoids double-counting 2v2)
     const { rows: diffRows } = await sql`
-      SELECT SUM(gp.score - opp.total_score) as plus_minus
+      SELECT ${low ? sql`SUM(opp.total_score - gp.score)` : sql`SUM(gp.score - opp.total_score)`} as plus_minus
       FROM game_participants gp
       JOIN games g ON g.id = gp.game_id
       JOIN (
-        SELECT game_id, team, MAX(score) as total_score
+        SELECT game_id, team, ${low ? sql`MIN(score)` : sql`MAX(score)`} as total_score
         FROM game_participants GROUP BY game_id, team
       ) opp ON opp.game_id = gp.game_id AND opp.team != gp.team
       WHERE gp.user_id = ${userId} ${leagueCond} ${typeCond}
@@ -84,28 +89,21 @@ router.get('/:id', async (req, res) => {
 
     // Best/worst streak
     const { rows: allGames } = await sql`
-      SELECT gp.is_winner
+      SELECT gp.is_winner, gp.is_draw
       FROM game_participants gp
       JOIN games g ON gp.game_id = g.id
       WHERE gp.user_id = ${userId} ${leagueCond} ${typeCond}
       ORDER BY g.played_at ASC
     `.execute(db);
 
-    let bestStreak = 0, worstStreak = 0;
-    let curW = 0, curL = 0;
-    for (const g of allGames) {
-      if (g.is_winner) { curW++; curL = 0; }
-      else { curL++; curW = 0; }
-      if (curW > bestStreak) bestStreak = curW;
-      if (curL > worstStreak) worstStreak = curL;
-    }
+    const { best: bestStreak, worst: worstStreak } = bestAndWorst(allGames);
 
     // Season breakdown
     const { rows: seasons } = await sql`
       SELECT g.season,
         COUNT(*) as gp,
         SUM(gp.is_winner) as wins,
-        COUNT(*) - SUM(gp.is_winner) as losses
+        ${sqlDraws} as draws
       FROM game_participants gp
       JOIN games g ON gp.game_id = g.id
       WHERE gp.user_id = ${userId} ${leagueCond} ${typeCond}
@@ -113,9 +111,7 @@ router.get('/:id', async (req, res) => {
       ORDER BY g.season DESC
     `.execute(db);
 
-    const gp = parseInt(stats.gp) || 0;
-    const wins = parseInt(stats.wins) || 0;
-    const losses = parseInt(stats.losses) || 0;
+    const { gp, wins, losses, draws } = record(stats);
 
     // Euchre extras on a euchre league's profile: skunks given / times skunked
     // (losers on 0) and the player's team loner + euchre totals.
@@ -148,7 +144,7 @@ router.get('/:id', async (req, res) => {
     let gameStats;
     let places;
     if (leagueId && isStoredSport(req.league?.sport)) {
-      const gameType = ['1v1', '2v2', 'ffa'].includes(type) ? type : null;
+      const gameType = ['1v1', '2v2', 'team', 'ffa'].includes(type) ? type : null;
       gameStats = (await playerStatTotals(db, leagueId, { gameType, userId })).get(userId) || {};
       const { rows: pRows } = await sql`
         SELECT gp.placement, COUNT(*) as n
@@ -165,16 +161,18 @@ router.get('/:id', async (req, res) => {
         gp,
         wins,
         losses,
-        win_pct: gp > 0 ? Math.round((wins / gp) * 100) / 100 : 0,
+        draws,
+        win_pct: gp > 0 ? Math.round(((wins + draws / 2) / gp) * 100) / 100 : 0,
         plus_minus: diff.plus_minus || 0,
         best_streak: bestStreak,
         worst_streak: worstStreak,
       },
       seasons: seasons.map((s) => ({
         ...s,
-        gp: parseInt(s.gp),
-        wins: parseInt(s.wins),
-        losses: parseInt(s.losses),
+        gp: record(s).gp,
+        wins: record(s).wins,
+        losses: record(s).losses,
+        draws: record(s).draws,
       })),
       ...(euchre ? { euchre } : {}),
       ...(gameStats ? { game_stats: gameStats, places } : {}),

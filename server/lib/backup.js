@@ -50,8 +50,12 @@ const TABLES = [
   'tournaments',
   'tournament_matches',
   'matches',
+  'league_teams',        // before games: a game points at its named teams
+  'league_team_members',
   'games',
   'game_participants',
+  'game_stats',
+  'game_rounds',
   'pending_game_submissions',
   'comments',
   'trash_talk',

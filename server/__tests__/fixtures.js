@@ -138,8 +138,39 @@ const SCHEMA_SQL = `
     -- migration 028: what a stored game was logged under
     sport_version INTEGER,
     sport_settings_json TEXT,
+    -- migration 029: a two-sided stored game's result (winner_team 0 = draw)
+    team1_score INTEGER,
+    team2_score INTEGER,
+    winner_team INTEGER CHECK (winner_team IN (0, 1, 2)),
+    team1_id INTEGER REFERENCES league_teams(id),
+    team2_id INTEGER REFERENCES league_teams(id),
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
+  -- migration 029: named teams, optional rosters, round-by-round scores
+  CREATE TABLE IF NOT EXISTS league_teams (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    league_id INTEGER NOT NULL REFERENCES leagues(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    created_by_user_id INTEGER,
+    archived_at TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_league_teams_name ON league_teams (league_id, LOWER(name));
+  CREATE TABLE IF NOT EXISTS league_team_members (
+    team_id INTEGER NOT NULL REFERENCES league_teams(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL,
+    PRIMARY KEY (team_id, user_id)
+  );
+  CREATE TABLE IF NOT EXISTS game_rounds (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    game_id INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+    round_no INTEGER NOT NULL,
+    team INTEGER NOT NULL,
+    user_id INTEGER,
+    score INTEGER NOT NULL
+  );
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_game_rounds_owner
+    ON game_rounds (game_id, round_no, team, COALESCE(user_id, 0));
   -- migration 028: games stored in the database + their per-game stats
   CREATE TABLE IF NOT EXISTS sports (
     key TEXT PRIMARY KEY,
@@ -176,7 +207,9 @@ const SCHEMA_SQL = `
     placement INTEGER,
     -- migration 027: euchre per-team counts (NULL off-euchre / not recorded)
     loners INTEGER,
-    euchres INTEGER
+    euchres INTEGER,
+    -- migration 029: shared first place (stored games only)
+    is_draw INTEGER NOT NULL DEFAULT 0
   );
   CREATE TABLE IF NOT EXISTS comments (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

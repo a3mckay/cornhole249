@@ -1,8 +1,14 @@
 import React, { useState } from 'react';
 import { useAuth } from '../hooks/useAuth';
 import { tournamentsApi } from '../api';
+import { useLeague } from '../contexts/LeagueContext';
+import { customGame } from '../sports';
+import { hasScores } from '../lib/gameScoring';
 
 function MatchCard({ match, onResult, isAdmin }) {
+  const cfg = customGame(useLeague().sport);
+  const scored = !cfg || hasScores(cfg);
+  const negatives = !!cfg?.scoring.negatives;
   const [editing, setEditing] = useState(false);
   const [s1, setS1] = useState('');
   const [s2, setS2] = useState('');
@@ -13,13 +19,14 @@ function MatchCard({ match, onResult, isAdmin }) {
   // Round 1 empty slots are real byes; later rounds are just waiting for winners
   const isRoundOne = match.round === 1;
 
-  const handleSubmit = async () => {
+  const handleSubmit = async (winner = null) => {
     setSubmitting(true);
+    const [a, b] = [parseInt(s1), parseInt(s2)];
     try {
-      await onResult(match.id, {
-        winner_team: parseInt(s1) > parseInt(s2) ? 1 : 2,
-        score_team1: parseInt(s1),
-        score_team2: parseInt(s2),
+      await onResult(match.id, winner ? { winner_team: winner } : {
+        winner_team: (cfg?.result === 'low' ? a < b : a > b) ? 1 : 2,
+        score_team1: a,
+        score_team2: b,
       });
       setEditing(false);
     } catch (e) {
@@ -91,12 +98,24 @@ function MatchCard({ match, onResult, isAdmin }) {
             >
               Enter Result
             </button>
+          ) : !scored ? (
+            <div className="flex gap-1 items-center text-xs font-ui">
+              <span className="opacity-60">Won:</span>
+              {[match.team1_players, match.team2_players].map((players, i) => (
+                // eslint-disable-next-line react/no-array-index-key
+                <button key={i} onClick={() => handleSubmit(i + 1)} disabled={submitting}
+                  className="flex-1 min-w-0 truncate font-semibold py-1 px-2 rounded-full border" style={{ borderColor: 'var(--color-primary)', color: 'var(--color-primary)' }}>
+                  {(players || []).map((p) => p.display_name).join(' & ')}
+                </button>
+              ))}
+              <button onClick={() => setEditing(false)} aria-label="Cancel" className="text-red-400">✕</button>
+            </div>
           ) : (
             <div className="flex gap-1 items-center">
-              <input type="number" min="0" value={s1} onChange={(e) => setS1(e.target.value)} placeholder="T1" className="w-12 border rounded px-1 py-0.5 text-xs text-center" style={{ borderColor: 'var(--color-border)' }} />
+              <input type="number" min={negatives ? undefined : 0} value={s1} onChange={(e) => setS1(e.target.value)} placeholder="T1" className="w-12 border rounded px-1 py-0.5 text-xs text-center" style={{ borderColor: 'var(--color-border)' }} />
               <span className="text-xs opacity-50">-</span>
-              <input type="number" min="0" value={s2} onChange={(e) => setS2(e.target.value)} placeholder="T2" className="w-12 border rounded px-1 py-0.5 text-xs text-center" style={{ borderColor: 'var(--color-border)' }} />
-              <button onClick={handleSubmit} disabled={submitting || !s1 || !s2} className="text-xs btn btn-primary py-0.5 px-2 rounded-full">✓</button>
+              <input type="number" min={negatives ? undefined : 0} value={s2} onChange={(e) => setS2(e.target.value)} placeholder="T2" className="w-12 border rounded px-1 py-0.5 text-xs text-center" style={{ borderColor: 'var(--color-border)' }} />
+              <button onClick={() => handleSubmit()} disabled={submitting || !s1 || !s2} className="text-xs btn btn-primary py-0.5 px-2 rounded-full">✓</button>
               <button onClick={() => setEditing(false)} className="text-xs text-red-400">✕</button>
             </div>
           )}

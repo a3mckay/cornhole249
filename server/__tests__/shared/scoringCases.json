@@ -1,5 +1,5 @@
 {
-  "about": "Results every scorer must agree on. Run by server/__tests__/gameDefs.test.js and client/src/__tests__/gameScoring.test.js.",
+  "about": "Results every scorer must agree on. No `game` means Cribbage, otherwise one from testGames.json. `given` is a place per side, `rounds` a list per side. Run by server/__tests__/gameDefs.test.js and client/src/__tests__/gameScoring.test.js.",
   "cases": [
     { "name": "singles win", "type": "1v1", "scores": [121, 97], "places": [1, 2], "specials": [[], []] },
     { "name": "91 is safe", "type": "1v1", "scores": [121, 91], "places": [1, 2], "specials": [[], []] },
@@ -21,6 +21,28 @@
     { "name": "three players, two winners", "type": "ffa", "scores": [121, 121, 90], "error": "Only one player can reach 121" },
     { "name": "short game", "settings": { "target": 61 }, "type": "1v1", "scores": [61, 31], "places": [1, 2], "specials": [[], []] },
     { "name": "short game skunk", "settings": { "target": 61 }, "type": "1v1", "scores": [61, 30], "places": [1, 2], "specials": [[], ["skunk"]] },
-    { "name": "short game to 121", "settings": { "target": 61 }, "type": "1v1", "scores": [121, 30], "error": "The winner must finish on 61" }
+    { "name": "short game to 121", "settings": { "target": 61 }, "type": "1v1", "scores": [121, 30], "error": "The winner must finish on 61" },
+    { "name": "draw allowed", "game": "stones", "type": "1v1", "scores": [5, 5], "places": [1, 1], "specials": [[], []], "draw": true },
+    { "name": "below zero is off unless switched on", "game": "stones", "type": "1v1", "scores": [5, -1], "error": "Scores can't be negative" },
+    { "name": "team scores missing", "game": "stones", "type": "team", "scores": [5, null], "error": "Enter a score for every team" },
+    { "name": "ends add up", "game": "stones", "type": "team", "rounds": [[1, 0, 2], [0, 3, 0]], "places": [1, 1], "specials": [[], []], "totals": [3, 3], "draw": true },
+    { "name": "an end left blank", "game": "stones", "type": "1v1", "rounds": [[1, null], [0, 2]], "error": "Fill in every end" },
+    { "name": "sides with different ends", "game": "stones", "type": "1v1", "rounds": [[1, 2], [0]], "error": "Fill in every end" },
+    { "name": "too many ends", "game": "stones", "type": "1v1", "rounds": [[1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]], "error": "No more than 10 ends" },
+    { "name": "fewest wins", "game": "putts", "type": "1v1", "scores": [70, 68], "places": [2, 1], "specials": [[], []] },
+    { "name": "fewest wins, below par", "game": "putts", "type": "ffa", "scores": [-3, 81, 0], "places": [1, 3, 2], "specials": [[], ["wipeout"], []] },
+    { "name": "fewest wins, shared first", "game": "putts", "type": "ffa", "scores": [70, 75, 70], "places": [1, 3, 1], "specials": [[], [], []], "draw": true },
+    { "name": "most legs, fewest darts takes a leg", "game": "legs", "type": "1v1", "rounds": [[15, 20, 18], [21, 22, 19]], "totals": [3, 0], "places": [1, 2], "specials": [[], []] },
+    { "name": "a level leg counts for nobody", "game": "legs", "type": "1v1", "rounds": [[15, 20, 18], [21, 20, 19]], "totals": [2, 0], "places": [1, 2], "specials": [[], []] },
+    { "name": "must win by two", "game": "legs", "type": "2v2", "scores": [3, 2], "error": "The winner must win by at least 2" },
+    { "name": "no draws here", "game": "legs", "type": "1v1", "scores": [2, 2], "error": "Games cannot end in a tie" },
+    { "name": "just who won", "game": "clash", "type": "1v1", "given": [2, 1], "places": [2, 1], "specials": [[], []], "totals": [0, 1] },
+    { "name": "just a draw", "game": "clash", "type": "team", "given": [1, 1], "places": [1, 1], "specials": [[], []], "totals": [0, 0], "draw": true },
+    { "name": "nobody picked", "game": "clash", "type": "1v1", "given": [null, null], "error": "Pick who won" },
+    { "name": "finishing order", "game": "derby", "type": "ffa", "given": [3, 1, 2, 4], "places": [3, 1, 2, 4], "specials": [[], [], [], []], "totals": [0, 1, 0, 0] },
+    { "name": "level for second", "game": "derby", "type": "ffa", "given": [2, 1, 2, 4], "places": [2, 1, 2, 4], "specials": [[], [], [], []] },
+    { "name": "two firsts", "game": "derby", "type": "ffa", "given": [1, 1, 3], "error": "Only one player can finish first" },
+    { "name": "a place skipped", "game": "derby", "type": "ffa", "given": [1, 3, 4], "error": "Finishing places can't skip a number" },
+    { "name": "a place missing", "game": "derby", "type": "ffa", "given": [1, 2, null], "error": "Give every player a finishing place" }
   ]
 }

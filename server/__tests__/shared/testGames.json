@@ -1,0 +1,205 @@
+{
+ "about": "Made-up games covering every result type. Used by server and client tests.",
+ "stones": {
+  "key": "stones",
+  "name": "Stones",
+  "emoji": "🥌",
+  "theme": "navy_brass",
+  "outdoor": false,
+  "tagline": "Stones for tests",
+  "formats": {
+   "team": {
+    "label": "Teams",
+    "default": true,
+    "min": 2,
+    "max": 4,
+    "uneven": true,
+    "named": true
+   },
+   "1v1": {
+    "label": "Singles",
+    "default": true
+   }
+  },
+  "result": "high",
+  "scoring": {
+   "ties": true,
+   "blowout": 8,
+   "unit": "points"
+  },
+  "rounds": {
+   "name": "End",
+   "plural": "Ends",
+   "max": 10,
+   "total": "sum"
+  },
+  "specials": [],
+  "stats": [
+   {
+    "key": "blank_end",
+    "name": "Blank ends",
+    "emoji": "⬜",
+    "kind": "counter",
+    "owner": "team",
+    "max": 10
+   },
+   {
+    "key": "takeout",
+    "name": "Takeouts",
+    "emoji": "💥",
+    "kind": "counter",
+    "owner": "player",
+    "max": 40
+   }
+  ],
+  "badges": [],
+  "options": [],
+  "rules": [],
+  "houseRules": []
+ },
+ "putts": {
+  "key": "putts",
+  "name": "Putts",
+  "emoji": "⛳",
+  "theme": "navy_brass",
+  "outdoor": false,
+  "tagline": "Putts for tests",
+  "formats": {
+   "1v1": {
+    "label": "Singles",
+    "default": true
+   },
+   "ffa": {
+    "label": "Free-for-all",
+    "default": true,
+    "min": 3,
+    "max": 6
+   }
+  },
+  "result": "low",
+  "scoring": {
+   "ties": true,
+   "negatives": true,
+   "blowout": 12,
+   "unit": "strokes"
+  },
+  "rounds": {
+   "name": "Hole",
+   "plural": "Holes",
+   "max": 18,
+   "total": "sum"
+  },
+  "specials": [
+   {
+    "key": "wipeout",
+    "name": "Wipeout",
+    "verb": "was wiped out",
+    "emoji": "🌊",
+    "loserOver": 80
+   }
+  ],
+  "stats": [],
+  "badges": [],
+  "options": [],
+  "rules": [],
+  "houseRules": []
+ },
+ "legs": {
+  "key": "legs",
+  "name": "Legs",
+  "emoji": "🎯",
+  "theme": "navy_brass",
+  "outdoor": false,
+  "tagline": "Legs for tests",
+  "formats": {
+   "1v1": {
+    "label": "Singles",
+    "default": true
+   },
+   "2v2": {
+    "label": "Pairs",
+    "default": true
+   }
+  },
+  "result": "high",
+  "scoring": {
+   "winBy": 2,
+   "unit": "legs"
+  },
+  "rounds": {
+   "name": "Leg",
+   "plural": "Legs",
+   "max": 9,
+   "total": "won",
+   "best": "low"
+  },
+  "specials": [],
+  "stats": [],
+  "badges": [],
+  "options": [],
+  "rules": [],
+  "houseRules": []
+ },
+ "clash": {
+  "key": "clash",
+  "name": "Clash",
+  "emoji": "👊",
+  "theme": "navy_brass",
+  "outdoor": false,
+  "tagline": "Clash for tests",
+  "formats": {
+   "1v1": {
+    "label": "Singles",
+    "default": true
+   },
+   "team": {
+    "label": "Teams",
+    "default": true,
+    "min": 3,
+    "max": 3
+   }
+  },
+  "result": "win",
+  "scoring": {
+   "ties": true
+  },
+  "specials": [],
+  "stats": [
+   {
+    "key": "flawless",
+    "name": "Flawless",
+    "emoji": "✨",
+    "kind": "tick",
+    "owner": "player"
+   }
+  ],
+  "badges": [],
+  "options": [],
+  "rules": [],
+  "houseRules": []
+ },
+ "derby": {
+  "key": "derby",
+  "name": "Derby",
+  "emoji": "🏁",
+  "theme": "navy_brass",
+  "outdoor": false,
+  "tagline": "Derby for tests",
+  "formats": {
+   "ffa": {
+    "label": "Race",
+    "default": true,
+    "min": 3,
+    "max": 12
+   }
+  },
+  "result": "places",
+  "scoring": {},
+  "specials": [],
+  "stats": [],
+  "badges": [],
+  "options": [],
+  "rules": [],
+  "houseRules": []
+ }
+}

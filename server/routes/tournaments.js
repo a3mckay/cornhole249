@@ -170,7 +170,12 @@ router.patch('/matches/:id', requireAuth, async (req, res) => {
       return res.status(400).json({ error: 'winner_team (1 or 2) required' });
     }
     const hasScores = score_team1 != null && score_team1 !== '' && score_team2 != null && score_team2 !== '';
-    if (hasScores) {
+    // Stored games decide for themselves which score wins, below.
+    const { rows: tSportRows } = await sql`
+      SELECT l.sport, l.sport_settings_json FROM tournaments t JOIN leagues l ON l.id = t.league_id WHERE t.id = ${match.tournament_id}
+    `.execute(db);
+    const sportCfg = resolveLeagueSport(tSportRows[0]);
+    if (hasScores && !sportCfg.custom) {
       const a = parseInt(score_team1);
       const b = parseInt(score_team2);
       if ((winner_team === 1 && a <= b) || (winner_team === 2 && b <= a)) {
@@ -179,9 +184,6 @@ router.patch('/matches/:id', requireAuth, async (req, res) => {
     }
 
     // Euchre brackets follow the same score rules as logging a game.
-    const { rows: tSportRows } = await sql`
-      SELECT l.sport, l.sport_settings_json FROM tournaments t JOIN leagues l ON l.id = t.league_id WHERE t.id = ${match.tournament_id}
-    `.execute(db);
     if (tSportRows[0]?.sport === 'euchre') {
       if (!hasScores) return res.status(400).json({ error: 'Enter both teams\' points' });
       const err = validateEuchreResult({ t1Score: parseInt(score_team1), t2Score: parseInt(score_team2) });
@@ -191,25 +193,27 @@ router.patch('/matches/:id', requireAuth, async (req, res) => {
     // So do stored games. The bracket's format counts even if the league has
     // switched it off since.
     const matchPlayers = (json, team) => JSON.parse(json || '[]').map((user_id) => ({
-      user_id, team, score: parseInt(team === 1 ? score_team1 : score_team2),
+      user_id, team, score: parseInt(team === 1 ? score_team1 : score_team2), place: team === winner_team ? 1 : 2,
     }));
     let stored = null;
-    const sportCfg = resolveLeagueSport(tSportRows[0]);
     if (sportCfg.custom) {
-      if (!hasScores) return res.status(400).json({ error: 'Enter both scores' });
+      if (!hasScores && sportCfg.scoreModel !== 'result') return res.status(400).json({ error: 'Enter both scores' });
       const players = [...matchPlayers(match.team1_player_ids, 1), ...matchPlayers(match.team2_player_ids, 2)];
       const game_type = players.length === 4 ? '2v2' : '1v1';
       stored = scoreGame({ ...sportCfg, gameTypes: [game_type] }, { game_type, players });
       if (stored.error) return res.status(400).json({ error: stored.error });
+      if (stored.result.winner_team === 0) return res.status(400).json({ error: 'A bracket match needs a winner, so play on until somebody wins' });
+      if (stored.result.winner_team !== winner_team) return res.status(400).json({ error: "That score doesn't match the winner you picked" });
     }
+    const showScores = hasScores && sportCfg.scoreModel !== 'result';
 
     await db
       .updateTable('tournament_matches')
       .set({
         winner_team,
         // A 0 score (e.g. a skunk) is a real score — it used to be saved as null.
-        score_team1: hasScores ? parseInt(score_team1) : null,
-        score_team2: hasScores ? parseInt(score_team2) : null,
+        score_team1: showScores ? parseInt(score_team1) : null,
+        score_team2: showScores ? parseInt(score_team2) : null,
         played_at: new Date().toISOString(),
       })
       .where('id', '=', matchId)
@@ -224,7 +228,7 @@ router.patch('/matches/:id', requireAuth, async (req, res) => {
       .where('id', '=', match.tournament_id)
       .executeTakeFirst();
 
-    if (matchT1Ids.length && matchT2Ids.length && hasScores) {
+    if (matchT1Ids.length && matchT2Ids.length && (hasScores || stored)) {
       const s1 = parseInt(score_team1);
       const s2 = parseInt(score_team2);
 
@@ -240,6 +244,7 @@ router.patch('/matches/:id', requireAuth, async (req, res) => {
           ...(stored ? {
             sport_version: sportCfg.version,
             sport_settings_json: JSON.stringify(scoringSettings(storedDefinition(sportCfg.key), sportCfg.settings)),
+            ...stored.result,
           } : {}),
         })
         .returning(['id'])
@@ -247,18 +252,20 @@ router.patch('/matches/:id', requireAuth, async (req, res) => {
 
       const gameId = newGame.id;
 
-      for (const userId of matchT1Ids) {
+      if (stored) {
+        await db.insertInto('game_participants').values(stored.rows.map((r) => ({ game_id: gameId, ...r }))).execute();
+        await writeGameStats(db, gameId, stored.stats);
+      }
+      for (const userId of stored ? [] : matchT1Ids) {
         await db.insertInto('game_participants').values({
           game_id: gameId, user_id: userId, team: 1, score: s1, is_winner: winner_team === 1 ? 1 : 0,
         }).execute();
       }
-      for (const userId of matchT2Ids) {
+      for (const userId of stored ? [] : matchT2Ids) {
         await db.insertInto('game_participants').values({
           game_id: gameId, user_id: userId, team: 2, score: s2, is_winner: winner_team === 2 ? 1 : 0,
         }).execute();
       }
-
-      if (stored) await writeGameStats(db, gameId, stored.stats);
 
       // Link game back to match
       await db.updateTable('tournament_matches').set({ game_id: gameId }).where('id', '=', matchId).execute();

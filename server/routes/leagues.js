@@ -682,6 +682,11 @@ router.delete('/:slug/members/:userId', requireAuth, async (req, res) => {
       .where('league_id', '=', league.id)
       .where('user_id', '=', targetId)
       .execute();
+    // Off this league's team rosters too. Games they played stay as they are.
+    await sql`
+      DELETE FROM league_team_members WHERE user_id = ${targetId}
+        AND team_id IN (SELECT id FROM league_teams WHERE league_id = ${league.id})
+    `.execute(db);
 
     res.json({ ok: true });
   } catch (e) {
@@ -1308,12 +1313,15 @@ router.delete('/:slug', requireAuth, async (req, res) => {
     const id = league.id;
     await db.transaction().execute(async (trx) => {
       // Grandchildren first (rows keyed off this league's games / tournaments).
+      await sql`DELETE FROM game_rounds WHERE game_id IN (SELECT id FROM games WHERE league_id = ${id})`.execute(trx);
       await sql`DELETE FROM game_stats WHERE game_id IN (SELECT id FROM games WHERE league_id = ${id})`.execute(trx);
       await sql`DELETE FROM game_participants WHERE game_id IN (SELECT id FROM games WHERE league_id = ${id})`.execute(trx);
       await sql`DELETE FROM tournament_matches WHERE tournament_id IN (SELECT id FROM tournaments WHERE league_id = ${id})`.execute(trx);
       // Every league-scoped table (explicit + ordered; never relies on cascades).
       await sql`DELETE FROM comments WHERE league_id = ${id}`.execute(trx);
       await sql`DELETE FROM games WHERE league_id = ${id}`.execute(trx);
+      await sql`DELETE FROM league_team_members WHERE team_id IN (SELECT id FROM league_teams WHERE league_id = ${id})`.execute(trx);
+      await sql`DELETE FROM league_teams WHERE league_id = ${id}`.execute(trx);
       await sql`DELETE FROM tournaments WHERE league_id = ${id}`.execute(trx);
       await sql`DELETE FROM matches WHERE league_id = ${id}`.execute(trx);
       await sql`DELETE FROM trash_talk WHERE league_id = ${id}`.execute(trx);

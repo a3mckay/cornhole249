@@ -32,19 +32,47 @@ async function loadStoredGames(db) {
   return good.length;
 }
 
-/** Replace a game's stat rows with these. */
-async function writeGameStats(db, gameId, stats) {
+/** Replace a game's stat rows (and round-by-round scores, if given) with these. */
+async function writeGameStats(db, gameId, stats, rounds) {
   await db.deleteFrom('game_stats').where('game_id', '=', gameId).execute();
   if (stats.length) {
     await db.insertInto('game_stats').values(stats.map((s) => ({ game_id: gameId, ...s }))).execute();
   }
+  if (!rounds) return;
+  await db.deleteFrom('game_rounds').where('game_id', '=', gameId).execute();
+  if (rounds.length) {
+    await db.insertInto('game_rounds').values(rounds.map((r) => ({ game_id: gameId, ...r }))).execute();
+  }
+}
+
+/** Put `team1_name` / `team2_name` on games played by named teams. */
+async function attachTeamNames(db, games) {
+  const ids = [...new Set(games.flatMap((g) => [g.team1_id, g.team2_id]).filter(Boolean))];
+  if (!ids.length) return;
+  const rows = await db.selectFrom('league_teams').select(['id', 'name']).where('id', 'in', ids).execute();
+  const names = new Map(rows.map((r) => [r.id, r.name]));
+  for (const g of games) {
+    if (g.team1_id) g.team1_name = names.get(g.team1_id) || null;
+    if (g.team2_id) g.team2_name = names.get(g.team2_id) || null;
+  }
+}
+
+/** Round-by-round scores: [{ round_no, team, user_id, score }] in order. */
+async function gameRounds(db, gameId) {
+  return db.selectFrom('game_rounds').select(['round_no', 'team', 'user_id', 'score'])
+    .where('game_id', '=', gameId).orderBy('round_no').orderBy('team').orderBy('id').execute();
 }
 
 /**
- * Add `stats: { key: value }` to each participant of these games. Team-owned
- * stats show on every teammate. Built-in sports have no rows, so they get {}.
+ * Add what the database keeps beside these games: each participant's
+ * `stats: { key: value }` (team-owned stats show on every teammate) and any
+ * named teams. A game logged by team name alone has nobody to hang its stats
+ * on, so it gets `team_stats: { 1: {…}, 2: {…} }` instead. Built-in sports have
+ * no rows and come back untouched.
  */
 async function attachGameStats(db, games) {
+  await attachTeamNames(db, games);
+  await attachTeamStats(db, games.filter((g) => g.team1_id && !g.participants?.length));
   const withParts = games.filter((g) => g.participants?.length);
   if (!withParts.length) return games;
   // A free-for-all reads 1st, 2nd, 3rd, whatever order its rows were saved in.
@@ -64,6 +92,16 @@ async function attachGameStats(db, games) {
     }
   }
   return games;
+}
+
+async function attachTeamStats(db, games) {
+  if (!games.length) return;
+  const rows = await db.selectFrom('game_stats').selectAll().where('game_id', 'in', games.map((g) => g.id)).execute();
+  for (const g of games) {
+    const of = (team) => Object.fromEntries(rows
+      .filter((r) => r.game_id === g.id && r.team === team).map((r) => [r.stat_key, Number(r.value)]));
+    g.team_stats = { 1: of(1), 2: of(2) };
+  }
 }
 
 /**
@@ -91,4 +129,4 @@ async function playerStatTotals(db, leagueId, { season = null, gameType = null, 
   return map;
 }
 
-module.exports = { loadStoredGames, writeGameStats, attachGameStats, playerStatTotals };
+module.exports = { loadStoredGames, writeGameStats, attachGameStats, attachTeamNames, gameRounds, playerStatTotals };

@@ -19,6 +19,7 @@
      a sport's accent (crimson for euchre) never stands in for "won". */
   --color-win: #16a34a;
   --color-loss: #dc2626;
+  --color-draw: #78716c;
 }
 
 * {

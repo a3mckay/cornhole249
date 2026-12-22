@@ -289,7 +289,9 @@ function tournamentFrame(body, header, { footerCaption } = {}) {
 // and trophy emoji. Footer band shows venue + weather emoji.
 // ─────────────────────────────────────────────────────────────────────────────
 function gameCard(game) {
-  const team1Won = game.t1Score > game.t2Score;
+  // Stored games say who won (0 = nobody); the built-in ones go by the score.
+  const team1Won = game.winner !== undefined ? game.winner === 1 : game.t1Score > game.t2Score;
+  const team2Won = game.winner !== undefined ? game.winner === 2 : !team1Won;
   const date = new Date(game.played_at).toLocaleDateString('en-CA', {
     weekday: 'long',
     month: 'long',
@@ -345,12 +347,13 @@ function gameCard(game) {
         {
           style: {
             fontFamily: 'Abril Fatface',
-            fontSize: 112,
+            fontSize: score == null ? 64 : 112,
             lineHeight: 1,
             color: won ? C.primary : C.textSecondary,
           },
         },
-        String(score)
+        // No score to show: say what happened instead.
+        score == null ? (won ? 'Won' : game.winner === 0 ? 'Draw' : 'Lost') : String(score)
       ),
       won &&
         h(
@@ -438,7 +441,7 @@ function gameCard(game) {
           },
           'VS'
         ),
-        TeamCol(game.team2, game.t2Score, !team1Won)
+        TeamCol(game.team2, game.t2Score, team2Won)
       ),
       // Venue + weather strip
       h(
@@ -553,7 +556,7 @@ function placesCard(game) {
         background: soft(0.12), border: `2px solid ${soft(0.45)}`, color: C.primary,
       },
     }, p.tag) : null,
-    h('div', {
+    p.score == null ? null : h('div', {
       style: { display: 'flex', width: 150, justifyContent: 'flex-end', fontFamily: 'Abril Fatface', fontSize: big ? 64 : 36, lineHeight: 1, color: p.place === 1 ? C.primary : C.textSecondary },
     }, String(p.score)),
   );
@@ -622,7 +625,7 @@ function playerCard(player) {
 
   const streakIsWin = (player.streak || '').startsWith('W');
   const streakDisplay = player.streak
-    ? (streakIsWin ? '🔥 ' : '🧊 ') + player.streak
+    ? (streakIsWin ? '🔥 ' : player.streak.startsWith('D') ? '🤝 ' : '🧊 ') + player.streak
     : '—';
 
   // Rank badge — shows the player's position in 1v1 / 2v2 standings.
@@ -717,7 +720,8 @@ function playerCard(player) {
           Stat('GP', String(player.gp)),
           Stat('W', String(player.wins), C.primary),
           Stat('L', String(player.losses), C.danger),
-          Stat(
+          player.draws ? Stat('D', String(player.draws)) : null,
+          player.plus_minus == null ? null : Stat(
             '+/-',
             (player.plus_minus > 0 ? '+' : '') + String(player.plus_minus),
             player.plus_minus >= 0 ? C.primary : C.danger
@@ -739,7 +743,7 @@ function playerCard(player) {
 // Layout: header (league + period), top 5 rows with rank, avatar, name, points.
 // Top 3 get a subtle gold tint.
 // ─────────────────────────────────────────────────────────────────────────────
-function standingsCard({ league_name, period_label, rows }) {
+function standingsCard({ league_name, period_label, rows, draws = false, scores = true }) {
   const top5 = rows.slice(0, 5);
 
   // Each cell is a fixed-width box (or flex-grow for the name col). Order
@@ -798,12 +802,13 @@ function standingsCard({ league_name, period_label, rows }) {
     },
     Cell(50, h('span', { style: headerStyle }, '#')),
     FlexCell(
-      h('span', { style: { ...headerStyle, paddingLeft: 56 } }, 'Player')
+      h('span', { style: { ...headerStyle, paddingLeft: 56 } }, rows[0]?.team_id ? 'Team' : 'Player')
     ),
     Cell(70, h('span', { style: headerStyle }, 'GP')),
     Cell(60, h('span', { style: headerStyle }, 'W')),
     Cell(60, h('span', { style: headerStyle }, 'L')),
-    Cell(90, h('span', { style: headerStyle }, '+/-')),
+    draws ? Cell(60, h('span', { style: headerStyle }, 'D')) : null,
+    scores ? Cell(90, h('span', { style: headerStyle }, '+/-')) : null,
     Cell(100, h('span', { style: headerStyle }, 'Win %')),
     Cell(90, h('span', { style: headerStyle }, 'Strk')),
     Cell(80, h('span', { style: headerStyle }, 'Pts'))
@@ -879,7 +884,8 @@ function standingsCard({ league_name, period_label, rows }) {
       numCell(70, String(r.gp ?? 0)),
       numCell(60, String(r.wins ?? 0), C.primary),
       numCell(60, String(r.losses ?? 0), C.danger),
-      numCell(90, (pm > 0 ? '+' : '') + String(pm), pmColor),
+      draws ? numCell(60, String(r.draws ?? 0)) : null,
+      scores ? numCell(90, (pm > 0 ? '+' : '') + String(pm), pmColor) : null,
       numCell(100, `${r.win_pct ?? 0}%`, C.secondary),
       numCell(90, streak || '—', streakColor),
       numCell(80, String(r.pts ?? 0), C.primary, true)

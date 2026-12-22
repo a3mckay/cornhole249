@@ -32,10 +32,13 @@ require('../instrument'); // Sentry init + dotenv
 const { getDb, runMigrations, sql } = require('../db');
 const { isPro }               = require('../lib/plan');
 const { sendDigestEmail }     = require('../lib/email');
-const { sideScore }           = require('../lib/sideScore');
+const { sideScores }          = require('../lib/sideScore');
+const { gameSides }           = require('../lib/gameSides');
+const { outcome, record, points } = require('../lib/record');
+const { teamStandings }       = require('../lib/leagueTeams');
 const Anthropic               = require('@anthropic-ai/sdk');
 const { hasFormat, formatLabel, leagueSport } = require('../lib/sports');
-const { loadStoredGames }     = require('../lib/storedGames');
+const { loadStoredGames, attachTeamNames } = require('../lib/storedGames');
 
 // ── Week-label helper ─────────────────────────────────────────────────────────
 // Digest runs Monday 08:00. "This week" = the 7 days just completed (Mon–Sun).
@@ -59,10 +62,11 @@ async function generateLeagueCopy({ leagueName, sportName = 'cornhole', games, h
     bullets.push(`${streakLeader.name} is on a ${streakLeader.streak}-game win streak`);
   }
   if (topPlayer && topWins >= 2) {
-    bullets.push(`${topPlayer.name} went ${topWins}-${games.length - topWins > 0 ? games.length - topWins : 0} this week`);
+    const { losses, draws } = topPlayer;
+    bullets.push(`${topPlayer.name} went ${topWins}-${losses}${draws ? `-${draws}` : ''} this week`);
   }
   if (biggestMargin && biggestMargin.margin >= 5) {
-    const winName = biggestMargin.winners.map((p) => p.nickname || p.display_name).join(' & ');
+    const winName = biggestMargin.winnerTeam || biggestMargin.winners.map((p) => p.nickname || p.display_name).join(' & ');
     bullets.push(`${winName} dominated with a ${biggestMargin.winScore}–${biggestMargin.loseScore} win`);
   }
   bullets.push(`${games.length} game${games.length !== 1 ? 's' : ''} played this week`);
@@ -144,6 +148,7 @@ async function processLeague(league, db, label) {
       gp.team,
       gp.score,
       gp.is_winner,
+      gp.is_draw,
       gp.placement,
       u.display_name,
       u.nickname
@@ -155,7 +160,14 @@ async function processLeague(league, db, label) {
     ORDER BY g.played_at DESC, g.id, gp.team, gp.user_id
   `.execute(db);
 
-  if (!parts.length) {
+  // Games between named teams: their names, and any logged without players.
+  const { rows: teamGames } = cfg.team?.named ? await sql`
+    SELECT id, played_at, game_type, team1_id, team2_id, team1_score, team2_score, winner_team
+    FROM games WHERE league_id = ${league.id} AND played_at >= ${since} AND team1_id IS NOT NULL
+  `.execute(db) : { rows: [] };
+  await attachTeamNames(db, teamGames);
+
+  if (!parts.length && !teamGames.length) {
     console.log(`[digest] ${league.slug}: quiet week — skipping`);
     return;
   }
@@ -178,17 +190,24 @@ async function processLeague(league, db, label) {
       nickname:     p.nickname,
       score:        Number(p.score),
       is_winner:    p.is_winner,
+      is_draw:      p.is_draw,
       placement:    p.placement,
     });
   }
-  const games = [...gameMap.values()];
+  for (const { id, ...g } of teamGames) {
+    gameMap.set(id, { id, teams: { 1: [], 2: [] }, ...gameMap.get(id), ...g });
+  }
+  const games = [...gameMap.values()].sort((a, b) => new Date(b.played_at) - new Date(a.played_at));
   // Free-for-all: beaten players in finishing order (the runner-up leads).
   for (const g of games) {
     if (g.game_type === 'ffa') g.teams[2].sort((a, b) => a.placement - b.placement);
+    const everyone = [1, 2].flatMap((team) => g.teams[team].map((p) => ({ ...p, team })));
+    g.winner = gameSides(g, everyone, cfg).winner; // 1, 2 or 0 for a draw
   }
 
   // ── 3. Highlights ─────────────────────────────────────────────────────────
   const playerWins  = new Map(); // uid → wins this week
+  const playerWeek  = new Map(); // uid → { gp, wins, draws } this week
   const playerNames = new Map(); // uid → { display_name, nickname }
   let biggestMargin = null;
 
@@ -210,22 +229,31 @@ async function processLeague(league, db, label) {
         playerNames.set(p.user_id, { display_name: p.display_name, nickname: p.nickname });
         if (!playerWins.has(p.user_id)) playerWins.set(p.user_id, 0);
         if (p.is_winner) playerWins.set(p.user_id, playerWins.get(p.user_id) + 1);
+        const week = playerWeek.get(p.user_id) || { gp: 0, wins: 0, draws: 0 };
+        week.gp++;
+        if (outcome(p) === 'W') week.wins++;
+        if (outcome(p) === 'D') week.draws++;
+        playerWeek.set(p.user_id, week);
       }
     }
 
     // Biggest margin
-    const score1  = sideScore(t1);
-    const score2  = sideScore(t2);
+    const scores  = sideScores(game, [...t1.map((p) => ({ ...p, team: 1 })), ...t2.map((p) => ({ ...p, team: 2 }))], cfg);
+    if (!scores || game.winner === 0) continue; // nothing to compare, or nobody won
+    const [score1, score2] = scores;
     const margin  = Math.abs(score1 - score2);
-    const winners = score1 >= score2 ? t1 : t2;
-    const losers  = score1 >= score2 ? t2 : t1;
+    const lowWins = cfg.result === 'low';
+    const firstWon = lowWins ? score1 <= score2 : score1 >= score2;
+    const winners = firstWon ? t1 : t2;
+    const losers  = firstWon ? t2 : t1;
     // A close finish is never the "biggest win", and close depends on the game.
     if (cfg.custom && margin <= cfg.scoring.close) continue;
     if (!biggestMargin || margin > biggestMargin.margin) {
       biggestMargin = {
         margin,
-        winScore: Math.max(score1, score2),
-        loseScore: Math.min(score1, score2),
+        winScore: firstWon ? score1 : score2,
+        loseScore: firstWon ? score2 : score1,
+        winnerTeam: game[`team${firstWon ? 1 : 2}_name`] || null,
         winners,
         losers:  game.game_type === 'ffa' ? t2.filter((p) => p.placement === 2) : losers,
         played_at: game.played_at,
@@ -239,7 +267,7 @@ async function processLeague(league, db, label) {
   for (const [uid, wins] of playerWins) {
     if (wins > topWins) {
       topWins   = wins;
-      topPlayer = { user_id: uid, name: fullLabel(uid), wins };
+      topPlayer = { user_id: uid, name: fullLabel(uid), wins, ...record(playerWeek.get(uid)) };
     }
   }
 
@@ -255,6 +283,10 @@ async function processLeague(league, db, label) {
   }
 
   // ── 4. Standings — 1v1 top 5 and 2v2 top 5 ──────────────────────────────
+  const tableRow = (r) => {
+    const { gp, wins, losses, draws } = record(r);
+    return { gp, wins, losses, draws, win_pct: gp > 0 ? Math.round(((wins + draws / 2) / gp) * 100) : 0 };
+  };
   // gameType null = every game in the league (partners-only sports have no
   // 1v1 games, so their individual table covers all games).
   async function standingsFor(gameType) {
@@ -264,7 +296,7 @@ async function processLeague(league, db, label) {
         u.display_name,
         COUNT(*)                          AS gp,
         SUM(gp.is_winner::int)            AS wins,
-        COUNT(*) - SUM(gp.is_winner::int) AS losses
+        SUM(gp.is_draw)                   AS draws
       FROM game_participants gp
       JOIN games g ON gp.game_id = g.id
       JOIN users u ON gp.user_id = u.id
@@ -272,23 +304,20 @@ async function processLeague(league, db, label) {
         ${gameType ? sql`AND g.game_type = ${gameType}` : sql``}
       GROUP BY gp.user_id, u.display_name
       HAVING COUNT(*) >= 1
-      ORDER BY SUM(gp.is_winner::int) DESC, COUNT(*) DESC
+      ORDER BY SUM(gp.is_winner * 2 + gp.is_draw) DESC, COUNT(*) DESC
       LIMIT 5
     `.execute(db);
     return rows.map((r, i) => ({
       rank:    i + 1,
       name:    r.display_name,
-      wins:    Number(r.wins),
-      losses:  Number(r.losses),
-      gp:      Number(r.gp),
-      win_pct: Number(r.gp) > 0 ? Math.round((Number(r.wins) / Number(r.gp)) * 100) : 0,
+      ...tableRow(r),
     }));
   }
 
   // Top-5 partnerships (pairs) across the league's 2v2 games.
   async function pairStandings() {
     const { rows } = await sql`
-      SELECT gp.game_id, gp.team, gp.user_id, gp.is_winner, u.display_name
+      SELECT gp.game_id, gp.team, gp.user_id, gp.is_winner, gp.is_draw, u.display_name
       FROM game_participants gp
       JOIN games g ON gp.game_id = g.id
       JOIN users u ON gp.user_id = u.id
@@ -306,28 +335,37 @@ async function processLeague(league, db, label) {
       if (members.length !== 2) continue;
       const sorted = [...members].sort((a, b) => a.user_id - b.user_id);
       const key = sorted.map((m) => m.user_id).join('-');
-      if (!pairs.has(key)) pairs.set(key, { name: sorted.map((m) => m.display_name).join(' & '), wins: 0, losses: 0, gp: 0 });
+      if (!pairs.has(key)) pairs.set(key, { name: sorted.map((m) => m.display_name).join(' & '), wins: 0, losses: 0, draws: 0, gp: 0 });
       const p = pairs.get(key);
       p.gp++;
-      if (Number(members[0].is_winner) === 1) p.wins++; else p.losses++;
+      p[{ W: 'wins', D: 'draws', L: 'losses' }[outcome(members[0])]]++;
     }
     return [...pairs.values()]
-      .sort((a, b) => b.wins - a.wins || b.gp - a.gp)
+      .sort((a, b) => points(b) - points(a) || b.gp - a.gp)
       .slice(0, 5)
-      .map((p, i) => ({ rank: i + 1, ...p, win_pct: p.gp > 0 ? Math.round((p.wins / p.gp) * 100) : 0 }));
+      .map((p, i) => ({ rank: i + 1, ...p, ...tableRow(p) }));
   }
 
   // Sections follow the sport: 1v1 + 2v2 normally; a partners-only sport
   // (euchre) gets "Players" (each person, any partner) + "Partnerships".
-  // A stored game leads with every game, then its first two-sided format.
+  // A stored game leads with every game, then its first two-sided format. With
+  // named teams the team table leads, then everyone's own record.
+  const named = !!cfg.team?.named;
   const partnersOnly = !hasFormat(cfg, '1v1');
   const secondType = hasFormat(cfg, '2v2') || !cfg.custom ? '2v2' : '1v1';
-  const [standings1v1, standings2v2] = cfg.custom
+  const [standings1v1, standings2v2] = named
+    ? await Promise.all([
+      teamStandings(db, league.id, { cfg }).then((rows) => rows.slice(0, 5).map((r) => ({ ...r, ...tableRow(r) }))),
+      standingsFor(null),
+    ])
+    : cfg.custom
     ? await Promise.all([standingsFor(null), secondType === '2v2' ? pairStandings() : partnersOnly ? [] : standingsFor('1v1')])
     : partnersOnly
     ? await Promise.all([standingsFor(null), pairStandings()])
     : await Promise.all([standingsFor('1v1'), standingsFor('2v2')]);
-  const standingsLabels = partnersOnly || cfg.custom
+  const standingsLabels = named
+    ? { first: formatLabel(cfg, 'team'), firstType: 'team', second: formatLabel(cfg, 'players'), secondType: 'players' }
+    : partnersOnly || cfg.custom
     ? { first: formatLabel(cfg, 'players'), firstType: 'players', second: formatLabel(cfg, secondType), secondType }
     : { first: formatLabel(league.sport, '1v1'), firstType: null, second: formatLabel(league.sport, '2v2'), secondType: '2v2' };
 

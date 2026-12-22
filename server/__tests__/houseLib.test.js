@@ -156,8 +156,8 @@ describe('buildH2H', () => {
     expect(h.games).toBe(3);
     expect(h.p1_wins).toBe(2);
     expect(h.p2_wins).toBe(1);
-    expect(h.by_sport.cornhole).toEqual({ p1_wins: 1, p2_wins: 1, games: 2 });
-    expect(h.by_sport.pool).toEqual({ p1_wins: 1, p2_wins: 0, games: 1 });
+    expect(h.by_sport.cornhole).toEqual({ p1_wins: 1, p2_wins: 1, draws: 0, games: 2 });
+    expect(h.by_sport.pool).toEqual({ p1_wins: 1, p2_wins: 0, draws: 0, games: 1 });
   });
 
   test('never-met players return zeroes', () => {

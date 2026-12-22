@@ -198,6 +198,15 @@ export const gamesApi = {
   retractSubmission: (id) => api.delete(`${leagueBase()}/games/submissions/${id}`).then((r) => r.data),
 };
 
+// Named teams and their optional rosters (stored games that use them)
+export const teamsApi = {
+  list: (params) => api.get(`${leagueBase()}/teams`, { params }).then((r) => r.data),
+  get: (id) => api.get(`${leagueBase()}/teams/${id}`).then((r) => r.data),
+  create: (data) => api.post(`${leagueBase()}/teams`, data).then((r) => r.data),
+  update: (id, data) => api.patch(`${leagueBase()}/teams/${id}`, data).then((r) => r.data),
+  remove: (id) => api.delete(`${leagueBase()}/teams/${id}`).then((r) => r.data),
+};
+
 // Matches / series (best-of-N between two fixed sides) — ROADMAP WS-G
 export const matchesApi = {
   list: (params) => api.get(`${leagueBase()}/matches`, { params }).then((r) => r.data),
@@ -219,6 +228,8 @@ export const standingsApi = {
   cutthroat: (params) => api.get(`${leagueBase()}/standings/cutthroat`, { params }).then((r) => r.data),
   // Individual records across every game in the league (any format, any
   // partner). Powers partners-only sports' "Players" view and the Players page.
+  // Named teams, for games whose definition uses them.
+  teams: (params) => api.get(`${leagueBase()}/standings/teams`, { params }).then((r) => r.data),
   players: (params) => api.get(`${leagueBase()}/standings/players`, { params }).then((r) => r.data),
   history: (userId, params) => api.get(`${leagueBase()}/standings/history/${userId}`, { params }).then((r) => r.data),
   team: (p1, p2, params) => api.get(`${leagueBase()}/standings/team/${p1}/${p2}`, { params }).then((r) => r.data),

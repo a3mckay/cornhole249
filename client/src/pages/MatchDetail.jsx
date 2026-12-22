@@ -6,8 +6,8 @@ import EuchreScoreEntry, { EMPTY_EUCHRE, euchreScores, euchreEntryError } from '
 import { gameFlourish } from '../lib/euchre';
 import { variantLabel, customGame } from '../sports';
 import StoredScoreEntry from '../components/StoredScoreEntry';
-import { sidesFromParticipants, sidesError, sidesPayload } from '../lib/gameEntry';
-import { specialLines } from '../lib/gameScoring';
+import { sidesFromGame, sidesError, sidesPayload } from '../lib/gameEntry';
+import { specialLines, gameSides } from '../lib/gameScoring';
 
 // Match detail (ROADMAP WS-G): running score + rack-by-rack log of a best-of-N
 // series between two fixed sides. Log each rack inline — pick the winner (and,
@@ -44,7 +44,7 @@ export default function MatchDetail() {
     if (!stored || !match) return;
     const seats = [match.side1_players, match.side2_players]
       .flatMap((players, i) => (players || []).map((p) => ({ user_id: p.id, team: i + 1 })));
-    setSides(sidesFromParticipants(stored, match.game_type, seats));
+    setSides(sidesFromGame(stored, { game_type: match.game_type, participants: seats }));
   }, [match, stored?.key]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (loading) return <div className="text-center py-20 font-ui" style={{ color: 'var(--color-text-secondary)' }}>Loading…</div>;
@@ -68,12 +68,16 @@ export default function MatchDetail() {
   // "10–6", plus 🦨 / 😬 when it applies.
   const scoreLine = (g) => {
     const parts = g.participants || [];
+    if (stored) {
+      // Winner's score first, and nothing at all for games without scores.
+      const { sides: [one, two], winner } = gameSides(g, stored);
+      const scores = winner === 2 ? [two.score, one.score] : [one.score, two.score];
+      return [one.score == null ? null : scores.join('–'), ...specialLines(stored, parts)].filter(Boolean).join(' · ') || null;
+    }
     const w = parts.find((p) => p.is_winner);
     const l = parts.find((p) => !p.is_winner);
     if (!w || !l || w.score == null || l.score == null) return null;
-    const flourish = stored
-      ? specialLines(stored, parts).join(' · ')
-      : gameFlourish(w.score, l.score, '');
+    const flourish = gameFlourish(w.score, l.score, '');
     return `${w.score}–${l.score}${flourish ? ` · ${flourish}` : ''}`;
   };
   // The format can be switched off for new games while a series is under way.
@@ -218,7 +222,7 @@ export default function MatchDetail() {
                 <li key={g.id} className="flex items-center justify-between py-2 px-3 rounded-lg font-ui" style={{ background: 'var(--color-surface)' }}>
                   <span className="flex items-center gap-2">
                     <span className="font-display text-sm w-6 text-center" style={{ color: 'var(--color-text-secondary)' }}>{i + 1}</span>
-                    <span style={{ color: 'var(--color-text-primary)' }}>🏆 {sideName(winnerPlayers)}</span>
+                    <span style={{ color: 'var(--color-text-primary)' }}>{ws ? `🏆 ${sideName(winnerPlayers)}` : '🤝 Draw, replayed'}</span>
                   </span>
                   {bills != null && <span className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>by {bills} ball{bills === 1 ? '' : 's'}</span>}
                   {(stored || isEuchre) && scoreLine(g) && <span className="text-xs font-semibold text-right" style={{ color: 'var(--color-text-secondary)' }}>{scoreLine(g)}</span>}

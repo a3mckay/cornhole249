@@ -5,7 +5,7 @@ import { render, screen, fireEvent, waitFor, within } from '@testing-library/rea
 import { MemoryRouter } from 'react-router-dom';
 import { cribbage, madeUpGame } from './cribbageConfig';
 import { registerSport } from '../sports';
-import { sidesFor, sidesError, sidesPayload, sidesFromParticipants } from '../lib/gameEntry';
+import { sidesFor, sidesError, sidesPayload, sidesFromGame } from '../lib/gameEntry';
 import { leaguesApi, standingsApi } from '../api';
 import StoredScoreEntry from '../components/StoredScoreEntry';
 import GameSettingsCard from '../components/GameSettingsCard';
@@ -75,7 +75,8 @@ describe('score entry', () => {
     type('Al', 121); type('Bo', 60);
     fireEvent.click(screen.getByLabelText('Bo: 29 hand'));
     expect(screen.getByTestId('live-result')).toHaveTextContent('Double skunk');
-    expect(payload().team2[0]).toEqual({ user_id: 2, score: 60, stats: { hand29: 1 } });
+    expect(payload().team2).toEqual([{ user_id: 2, stats: { hand29: 1 } }]);
+    expect(payload().sides.map((s) => s.score)).toEqual([121, 60]);
   });
 
   test('says what is wrong when nobody reached the target', () => {
@@ -86,12 +87,12 @@ describe('score entry', () => {
   });
 
   test('a saved game loads back into the form', () => {
-    const sides = sidesFromParticipants(cribbage(), 'ffa', [
+    const sides = sidesFromGame(cribbage(), { game_type: 'ffa', participants: [
       person(2, { placement: 2, score: 100, stats: {} }),
       person(1, { placement: 1, score: 121, stats: { hand29: 1, skunk: 1 } }),
       person(3, { placement: 3, score: 80, stats: { 'skunk:against': 1 } }),
-    ]);
-    expect(sides).toEqual([
+    ] });
+    expect(sides.map(({ players, score, stats }) => ({ players, score, stats }))).toEqual([
       { players: [1], score: 121, stats: [{ hand29: 1 }] },
       { players: [2], score: 100, stats: [{}] },
       { players: [3], score: 80, stats: [{}] },

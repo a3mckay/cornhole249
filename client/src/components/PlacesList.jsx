@@ -1,6 +1,6 @@
 import React from 'react';
 import { TeamChips } from './TeamChips';
-import { placeLabel, statChips } from '../lib/gameScoring';
+import { placeLabel, statChips, hasScores } from '../lib/gameScoring';
 
 /** A free-for-all result: one row per player, best finish first. */
 export default function PlacesList({ participants, cfg, renderName }) {
@@ -18,8 +18,8 @@ export default function PlacesList({ participants, cfg, renderName }) {
             </div>
             {cfg && <TeamChips chips={statChips(cfg, [p])} />}
           </div>
-          <span className={`text-2xl font-display tabular-nums ${p.placement === 1 ? 'text-green-700' : ''}`}
-            style={{ color: p.placement === 1 ? undefined : 'var(--color-text-secondary)' }}>{p.score}</span>
+          {(!cfg || hasScores(cfg)) && <span className={`text-2xl font-display tabular-nums ${p.placement === 1 ? 'text-green-700' : ''}`}
+            style={{ color: p.placement === 1 ? undefined : 'var(--color-text-secondary)' }}>{p.score}</span>}
         </div>
       ))}
     </div>

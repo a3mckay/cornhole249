@@ -613,6 +613,7 @@ router.delete('/account', async (req, res) => {
     await db.deleteFrom('trash_talk').where('user_id', '=', userId).execute();
     await db.deleteFrom('achievements').where('user_id', '=', userId).execute();
     await db.deleteFrom('league_memberships').where('user_id', '=', userId).execute();
+    await db.deleteFrom('league_team_members').where('user_id', '=', userId).execute();
 
     // Null out FK references in other tables
     await db.updateTable('join_codes').set({ created_by: null }).where('created_by', '=', userId).execute();

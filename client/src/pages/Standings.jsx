@@ -64,6 +64,7 @@ export default function Standings() {
     if (isPool) { setHistoryData([]); return; }
     if (!data.length) return;
     // Guard: wait for data matching the current type
+    if (data[0].team_id) { setHistoryData([]); return; } // named teams: no chart yet
     const individual = type !== '2v2'; // '1v1' or 'players'
     if (individual && !data[0].user_id) return;
     if (!individual && !data[0].players) return;

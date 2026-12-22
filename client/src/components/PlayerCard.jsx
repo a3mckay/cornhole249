@@ -1,13 +1,15 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
 import { useLeaguePath } from '../contexts/LeagueContext';
+import { winPctOf } from '../lib/record';
 
 export default function PlayerCard({ player, stats }) {
   const lp = useLeaguePath();
   const gp = stats?.gp || 0;
   const wins = stats?.wins || 0;
   const losses = stats?.losses || 0;
-  const winPct = gp > 0 ? Math.round((wins / gp) * 100) : 0;
+  const draws = stats?.draws || 0;
+  const winPct = winPctOf({ gp, wins, draws });
 
   return (
     <Link to={lp(`players/${player.id}`)}>
@@ -41,7 +43,7 @@ export default function PlayerCard({ player, stats }) {
 
         {/* Stats */}
         {gp > 0 && (
-          <div className="mt-3 grid grid-cols-3 gap-1 text-center">
+          <div className={`mt-3 grid ${draws ? 'grid-cols-4' : 'grid-cols-3'} gap-1 text-center`}>
             <div>
               <div className="font-display text-lg" style={{ color: 'var(--color-primary)' }}>{wins}</div>
               <div className="text-xs font-ui" style={{ color: 'var(--color-text-secondary)' }}>W</div>
@@ -50,6 +52,12 @@ export default function PlayerCard({ player, stats }) {
               <div className="font-display text-lg" style={{ color: 'var(--color-danger)' }}>{losses}</div>
               <div className="text-xs font-ui" style={{ color: 'var(--color-text-secondary)' }}>L</div>
             </div>
+            {draws > 0 && (
+              <div>
+                <div className="font-display text-lg" style={{ color: 'var(--color-draw)' }}>{draws}</div>
+                <div className="text-xs font-ui" style={{ color: 'var(--color-text-secondary)' }}>D</div>
+              </div>
+            )}
             <div>
               <div className="font-display text-lg" style={{ color: 'var(--color-secondary)' }}>{winPct}%</div>
               <div className="text-xs font-ui" style={{ color: 'var(--color-text-secondary)' }}>Win%</div>

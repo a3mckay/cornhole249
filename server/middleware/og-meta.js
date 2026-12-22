@@ -14,7 +14,10 @@
 const fs = require('fs');
 const path = require('path');
 const { getDb, sql } = require('../db');
-const { getSport, formatLabel, DEFAULT_SPORT } = require('../lib/sports');
+const { getSport, formatLabel, sportForGame, DEFAULT_SPORT } = require('../lib/sports');
+const { attachTeamNames } = require('../lib/storedGames');
+const { gameSides, joinNames } = require('../lib/gameSides');
+const { record, recordText } = require('../lib/record');
 
 let indexHtmlCache = null;
 
@@ -121,23 +124,26 @@ async function resolveMeta(url, db) {
     const gSport = gl[0]?.sport || sportKey;
 
     const { rows: participants } = await sql`
-      SELECT gp.team, gp.score, gp.is_winner, gp.placement, u.display_name
+      SELECT gp.team, gp.score, gp.is_winner, gp.is_draw, gp.placement, u.display_name
       FROM game_participants gp JOIN users u ON gp.user_id = u.id
       WHERE gp.game_id = ${id} ORDER BY gp.team, gp.id
     `.execute(db);
-    const t1 = participants.filter((p) => p.team === 1);
-    const t2 = participants.filter((p) => p.team === 2);
-    if (!t1.length || !t2.length) return null;
+    const cfg = sportForGame(gSport, game);
+    await attachTeamNames(db, [game]);
+    const { sides, winner } = gameSides(game, participants, cfg);
+    if (!sides[0].name || !sides[1].name) return null;
+    const t2 = sides[1].players;
     // Free-for-all: everyone's score, best finish first.
     if (game.game_type === 'ffa') t2.sort((a, b) => a.placement - b.placement);
-    const winners = t1[0].is_winner ? t1 : t2;
-    const losers = t1[0].is_winner ? t2 : t1;
-    const wNames = winners.map((p) => p.display_name).join(' & ');
-    const lNames = losers.map((p) => p.display_name).join(' & ');
-    const wScore = winners[0].score;
-    const lScore = game.game_type === 'ffa' ? losers.map((p) => p.score).join('-') : losers[0].score;
+    const [top, rest] = winner === 2 ? [sides[1], sides[0]] : sides;
+    const restNames = game.game_type === 'ffa' ? joinNames(t2.map((p) => p.display_name)) : rest.name;
+    const restScore = game.game_type === 'ffa' ? t2.map((p) => p.score).join('-') : rest.score;
+    const score = top.score == null ? '' : ` ${top.score}-${restScore}`;
+    const shared = game.game_type === 'ffa' && winner === 0;
     return {
-      title: `${wNames} beat ${lNames} ${wScore}-${lScore} — ${gName}`,
+      title: shared
+        ? `${joinNames(participants.filter((p) => p.is_draw).map((p) => p.display_name))} shared first — ${gName}`
+        : `${top.name} ${winner === 0 ? 'drew with' : 'beat'} ${restNames}${score} — ${gName}`,
       description: `${getSport(gSport).displayName} · ${formatLabel(gSport, game.game_type)} game${game.venue_name ? ` at ${game.venue_name}` : ''} · ${gName}`,
       imagePath: `/og/game/${id}.png`,
     };
@@ -154,17 +160,15 @@ async function resolveMeta(url, db) {
       .executeTakeFirst();
     if (!user) return null;
     const { rows: statsRows } = await sql`
-      SELECT COUNT(*) as gp, SUM(gp.is_winner) as wins
+      SELECT COUNT(*) as gp, SUM(gp.is_winner) as wins, SUM(gp.is_draw) as draws
       FROM game_participants gp JOIN games g ON g.id = gp.game_id
       WHERE gp.user_id = ${id} AND g.league_id = ${league?.id ?? 1}
     `.execute(db);
     const stats = statsRows[0] || {};
-    const wins = parseInt(stats.wins) || 0;
-    const losses = (parseInt(stats.gp) || 0) - wins;
     const name = user.nickname ? `${user.display_name} "${user.nickname}"` : user.display_name;
     return {
       title: `${name} — ${leagueName}`,
-      description: `${wins}–${losses} in ${leagueName} · ${BRAND} player profile`,
+      description: `${recordText(record(stats))} in ${leagueName} · ${BRAND} player profile`,
       imagePath: `/og/player/${id}.png?${leagueQs}`,
     };
   }

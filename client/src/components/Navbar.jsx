@@ -3,7 +3,7 @@ import { Link, NavLink, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import { authApi } from '../api';
 import { leaguePath } from '../contexts/LeagueContext';
-import { getSport, DEFAULT_SPORT, customGame, useStoredSports } from '../sports';
+import { getSport, DEFAULT_SPORT, customGame, hasNamedTeams, useStoredSports } from '../sports';
 import { QRCodeSVG } from 'qrcode.react';
 
 function ProLock() {
@@ -68,11 +68,11 @@ export default function Navbar() {
   const hasPendingRequests = canManageCurrentLeague && pendingCount > 0;
   useStoredSports(); // names, icons and formats of stored games load separately
   // A stored game without two-sided formats has no brackets or odds, and one
-  // without partners has no teams.
+  // without partners or named teams has no Teams page.
   const game = customGame(currentLeague?.sport || DEFAULT_SPORT);
   const hidden = new Set(game ? [
     ...(game.formats.length ? [] : ['tournaments', 'odds']),
-    ...(game.formats.includes('2v2') ? [] : ['teams']),
+    ...(game.formats.includes('2v2') || hasNamedTeams(game.key) ? [] : ['teams']),
   ] : []);
   const NAV_LINKS = makeNavLinks(currentSlug).filter((l) => !hidden.has(l.key));
   const HAMBURGER_LINKS = makeHamburgerLinks(currentSlug).filter((l) => !hidden.has(l.key));

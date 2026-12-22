@@ -43,9 +43,14 @@ export function euchreEntryError(v, names) {
 /**
  * What a score box keeps when someone types `raw`: the cleaned digits ('' when
  * cleared), or null to reject the keystroke (not digits, or above `max`).
+ * `negative` also allows a minus sign, on its own while the number is typed.
  */
-export function acceptScoreInput(raw, max = MAX_WIN) {
+export function acceptScoreInput(raw, max = MAX_WIN, negative = false) {
   const s = String(raw).trim();
+  if (negative && s.startsWith('-')) {
+    const rest = acceptScoreInput(s.slice(1), max);
+    return rest === null ? null : (rest === '0' ? '0' : `-${rest}`);
+  }
   if (!/^\d*$/.test(s)) return null;
   if (s === '') return '';
   const n = Number(s);
@@ -58,27 +63,30 @@ export function acceptScoreInput(raw, max = MAX_WIN) {
  * box reports `emptyValue` ('' for scores, so a missing score is flagged; 0
  * for the optional counts) but stays blank while the person types.
  */
-export function ScoreInput({ value, onChange, max = MAX_WIN, label, emptyValue = '', size = 'lg' }) {
+export function ScoreInput({ value, onChange, max = MAX_WIN, label, emptyValue = '', size = 'lg', negative = false, disabled = false }) {
   const big = size === 'lg';
   const fromValue = value === '' || value == null ? '' : String(value);
   const [draft, setDraft] = useState(fromValue);
   // Follow the parent when it changes the value itself (e.g. a reset).
-  const draftValue = draft === '' ? emptyValue : Number(draft);
+  const blank = (t) => t === '' || t === '-';
+  const draftValue = blank(draft) ? emptyValue : Number(draft);
   const shown = draftValue === value ? draft : fromValue;
   return (
     <input
       type="text"
-      inputMode="numeric"
-      pattern="[0-9]*"
+      // Number pads on phones often have no minus key.
+      inputMode={negative ? 'text' : 'numeric'}
+      pattern={negative ? '-?[0-9]*' : '[0-9]*'}
       autoComplete="off"
+      disabled={disabled}
       aria-label={label}
       value={shown}
       onFocus={(e) => e.target.select()}
       onChange={(e) => {
-        const next = acceptScoreInput(e.target.value, max);
+        const next = acceptScoreInput(e.target.value, max, negative);
         if (next === null) return;
         setDraft(next);
-        onChange(next === '' ? emptyValue : Number(next));
+        onChange(blank(next) ? emptyValue : Number(next));
       }}
       className={`font-display tabular-nums text-center rounded-xl border-2 ${big ? 'text-4xl w-20 h-14' : 'text-xl w-14 h-10'}`}
       style={{ borderColor: 'var(--color-border)', color: 'var(--color-text-primary)', background: 'var(--color-surface)' }}

@@ -41,6 +41,7 @@ const MIGRATIONS = [
   { name: '026_comp_superadmin_leagues',       file: './migrations/026_comp_superadmin_leagues' },
   { name: '027_euchre',                        file: './migrations/027_euchre' },
   { name: '028_stored_games',                  file: './migrations/028_stored_games' },
+  { name: '029_game_formats',                  file: './migrations/029_game_formats' },
 ];
 
 async function run(db) {
