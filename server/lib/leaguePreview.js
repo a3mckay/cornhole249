@@ -1,7 +1,8 @@
 const { sql } = require('../db');
 
 const { FREE_MEMBER_CAP, leagueHasProAccess } = require('./plan');
-const { hasFormat } = require('./sports');
+const { headlineView, leagueSport, formatLabel } = require('./sports');
+const { attachGameStats } = require('./storedGames');
 
 async function leaguePreview(db, leagueId) {
   const year = new Date().getFullYear();
@@ -12,6 +13,7 @@ async function leaguePreview(db, leagueId) {
     .where('id', '=', leagueId)
     .executeTakeFirst();
   if (!league) return null;
+  const sportCfg = leagueSport(league);
 
   const memberAvatars = await db
     .selectFrom('users')
@@ -40,7 +42,7 @@ async function leaguePreview(db, leagueId) {
       COUNT(*) - SUM(gp.is_winner) as losses
     FROM game_participants gp
     JOIN games g ON gp.game_id = g.id
-      ${hasFormat(league.sport, '1v1') ? sql`AND g.game_type = '1v1'` : sql``}
+      ${headlineView(sportCfg) === '1v1' ? sql`AND g.game_type = '1v1'` : sql``}
       AND g.season = ${year}
       AND g.league_id = ${leagueId}
     JOIN users u ON gp.user_id = u.id
@@ -73,12 +75,13 @@ async function leaguePreview(db, leagueId) {
   const hydratedGames = await Promise.all(
     recentGames.map(async (g) => {
       const { rows: participants } = await sql`
-        SELECT gp.team, gp.score, gp.is_winner, u.display_name, u.avatar_url
+        SELECT gp.id, gp.team, gp.score, gp.is_winner, gp.placement, u.display_name, u.avatar_url
         FROM game_participants gp
         JOIN users u ON gp.user_id = u.id
         WHERE gp.game_id = ${g.id}
         ORDER BY gp.team
       `.execute(db);
+      if (sportCfg.custom) await attachGameStats(db, [{ id: g.id, game_type: g.game_type, participants }]);
       const team1 = participants.filter((p) => p.team === 1);
       const team2 = participants.filter((p) => p.team === 2);
       return {
@@ -91,6 +94,11 @@ async function leaguePreview(db, leagueId) {
         score1: team1[0]?.score ?? null,
         score2: team2[0]?.score ?? null,
         winner_team: team1[0]?.is_winner ? 1 : team2[0]?.is_winner ? 2 : null,
+        ...(sportCfg.custom ? { format_label: formatLabel(sportCfg, g.game_type) } : {}),
+        // Free-for-all: one line per player, best finish first.
+        ...(g.game_type === 'ffa' ? {
+          places: participants.map((p) => ({ display_name: p.display_name, avatar_url: p.avatar_url, score: p.score, placement: p.placement })),
+        } : {}),
       };
     })
   );
@@ -99,6 +107,7 @@ async function leaguePreview(db, leagueId) {
     league_id: league.id,
     league_name: league.name,
     league_slug: league.slug,
+    ...(sportCfg.custom ? { sport_config: sportCfg } : {}),
     tagline: league.tagline,
     is_public: !!league.is_public,
     member_count: memberCount,

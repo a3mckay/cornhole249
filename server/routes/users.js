@@ -2,7 +2,8 @@ const express = require('express');
 const router = express.Router();
 const { getDb, sql } = require('../db');
 const { requireAuth } = require('../middleware/auth');
-const { DEFAULT_SPORT } = require('../lib/sports');
+const { DEFAULT_SPORT, isStoredSport } = require('../lib/sports');
+const { playerStatTotals } = require('../lib/storedGames');
 // Per-sport Elo: users.elo_rating is the cornhole mirror, so other sports read
 // user_sport_ratings. For cornhole these emit the original `u.elo_rating`.
 const { eloExpr, eloJoin, applySportElo } = require('../lib/sportRatings');
@@ -53,6 +54,7 @@ router.get('/:id', async (req, res) => {
     const leagueCond = leagueId ? sql`AND g.league_id = ${leagueId}` : sql``;
     const typeCond = type === '1v1' ? sql`AND g.game_type = '1v1'`
       : type === '2v2' ? sql`AND g.game_type = '2v2'`
+      : type === 'ffa' ? sql`AND g.game_type = 'ffa'`
       : sql``;
 
     // Career stats (joined to games so league/type scoping applies)
@@ -142,6 +144,21 @@ router.get('/:id', async (req, res) => {
       };
     }
 
+    // Stored games: special results and stats, plus free-for-all finishes.
+    let gameStats;
+    let places;
+    if (leagueId && isStoredSport(req.league?.sport)) {
+      const gameType = ['1v1', '2v2', 'ffa'].includes(type) ? type : null;
+      gameStats = (await playerStatTotals(db, leagueId, { gameType, userId })).get(userId) || {};
+      const { rows: pRows } = await sql`
+        SELECT gp.placement, COUNT(*) as n
+        FROM game_participants gp JOIN games g ON g.id = gp.game_id
+        WHERE gp.user_id = ${userId} AND g.game_type = 'ffa' ${leagueCond}
+        GROUP BY gp.placement ORDER BY gp.placement
+      `.execute(db);
+      places = pRows.map((r) => ({ place: Number(r.placement), games: parseInt(r.n) }));
+    }
+
     res.json({
       ...user,
       career: {
@@ -160,6 +177,7 @@ router.get('/:id', async (req, res) => {
         losses: parseInt(s.losses),
       })),
       ...(euchre ? { euchre } : {}),
+      ...(gameStats ? { game_stats: gameStats, places } : {}),
     });
   } catch (e) {
     res.status(500).json({ error: e.message });

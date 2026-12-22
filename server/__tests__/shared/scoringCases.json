@@ -1,0 +1,26 @@
+{
+  "about": "Results every scorer must agree on. Run by server/__tests__/gameDefs.test.js and client/src/__tests__/gameScoring.test.js.",
+  "cases": [
+    { "name": "singles win", "type": "1v1", "scores": [121, 97], "places": [1, 2], "specials": [[], []] },
+    { "name": "91 is safe", "type": "1v1", "scores": [121, 91], "places": [1, 2], "specials": [[], []] },
+    { "name": "90 is a skunk", "type": "1v1", "scores": [90, 121], "places": [2, 1], "specials": [["skunk"], []] },
+    { "name": "61 is only a skunk", "type": "1v1", "scores": [121, 61], "places": [1, 2], "specials": [[], ["skunk"]] },
+    { "name": "60 is a double skunk", "type": "1v1", "scores": [121, 60], "places": [1, 2], "specials": [[], ["double_skunk", "skunk"]] },
+    { "name": "zero counts", "type": "1v1", "scores": [121, 0], "places": [1, 2], "specials": [[], ["double_skunk", "skunk"]] },
+    { "name": "nobody reached 121", "type": "1v1", "scores": [118, 97], "error": "The winner must finish on 121" },
+    { "name": "past 121", "type": "1v1", "scores": [125, 97], "error": "The winner must finish on 121" },
+    { "name": "two winners", "type": "1v1", "scores": [121, 121], "error": "Only one player can reach 121" },
+    { "name": "level and short", "type": "1v1", "scores": [80, 80], "error": "Games cannot end in a tie" },
+    { "name": "below zero", "type": "1v1", "scores": [121, -4], "error": "Scores can't be negative" },
+    { "name": "empty box", "type": "1v1", "scores": [121, null], "error": "Enter a score for every player" },
+    { "name": "part of a point", "type": "1v1", "scores": [121, 90.5], "error": "Enter a score for every player" },
+    { "name": "partners", "type": "2v2", "scores": [121, 88], "places": [1, 2], "specials": [[], ["skunk"]] },
+    { "name": "partners need team scores", "type": "2v2", "scores": [121, null], "error": "Enter a score for every team" },
+    { "name": "three players", "type": "ffa", "scores": [97, 121, 104], "places": [3, 1, 2], "specials": [[], [], []] },
+    { "name": "three players, level for second", "type": "ffa", "scores": [121, 88, 88], "places": [1, 2, 2], "specials": [[], ["skunk"], ["skunk"]] },
+    { "name": "three players, two winners", "type": "ffa", "scores": [121, 121, 90], "error": "Only one player can reach 121" },
+    { "name": "short game", "settings": { "target": 61 }, "type": "1v1", "scores": [61, 31], "places": [1, 2], "specials": [[], []] },
+    { "name": "short game skunk", "settings": { "target": 61 }, "type": "1v1", "scores": [61, 30], "places": [1, 2], "specials": [[], ["skunk"]] },
+    { "name": "short game to 121", "settings": { "target": 61 }, "type": "1v1", "scores": [121, 30], "error": "The winner must finish on 61" }
+  ]
+}

@@ -12,6 +12,7 @@ const { getDb, sql } = require('../db');
 const { render } = require('./render');
 const {
   gameCard,
+  placesCard,
   playerCard,
   standingsCard,
   tournamentOverviewCard,
@@ -19,7 +20,9 @@ const {
   fallbackCard,
 } = require('./templates');
 
-const { getSport, DEFAULT_SPORT, sportFormats, formatLabel } = require('../lib/sports');
+const { getSport, DEFAULT_SPORT, sportFormats, formatLabel, headlineView, leagueSport, sportForGame } = require('../lib/sports');
+const { specialsInGame } = require('../lib/gameDefs');
+const { attachGameStats } = require('../lib/storedGames');
 const { isSkunk, isNailBiter } = require('../lib/euchre');
 
 const router = express.Router();
@@ -30,12 +33,12 @@ const router = express.Router();
 async function resolveLeague(db, { slug, id } = {}) {
   let row = null;
   if (slug) {
-    row = await db.selectFrom('leagues').select(['id', 'name', 'slug', 'sport']).where('slug', '=', String(slug)).executeTakeFirst();
+    row = await db.selectFrom('leagues').select(['id', 'name', 'slug', 'sport', 'sport_settings_json']).where('slug', '=', String(slug)).executeTakeFirst();
   } else if (id) {
-    row = await db.selectFrom('leagues').select(['id', 'name', 'slug', 'sport']).where('id', '=', parseInt(id)).executeTakeFirst();
+    row = await db.selectFrom('leagues').select(['id', 'name', 'slug', 'sport', 'sport_settings_json']).where('id', '=', parseInt(id)).executeTakeFirst();
   }
   if (!row) {
-    row = await db.selectFrom('leagues').select(['id', 'name', 'slug', 'sport']).where('id', '=', 1).executeTakeFirst();
+    row = await db.selectFrom('leagues').select(['id', 'name', 'slug', 'sport', 'sport_settings_json']).where('id', '=', 1).executeTakeFirst();
   }
   const sport = row?.sport || DEFAULT_SPORT;
   return {
@@ -43,6 +46,7 @@ async function resolveLeague(db, { slug, id } = {}) {
     name: row?.name || 'Cornhole249',
     slug: row?.slug || 'cornhole249',
     sport,
+    cfg: leagueSport(row),
     accent: getSport(sport).accent,
   };
 }
@@ -144,11 +148,34 @@ router.get('/game/:id.png', async (req, res) => {
       if (isSkunk(win, lose)) flourish = '🦨 Skunked!';
       else if (isNailBiter(win, lose)) flourish = '😬 Nail-biter';
     }
+    const venue = game.venue_name || null;
+    if (league.cfg.custom) {
+      await attachGameStats(db, [{ id: game.id, game_type: game.game_type, participants }]);
+      const played = sportForGame(league.sport, game);
+      const specials = specialsInGame(played, participants);
+      if (game.game_type === 'ffa') {
+        return serveCard(res, 'game', id, {
+          league_name: league.name,
+          accent: league.accent,
+          format_badge: formatLabel(played, 'ffa'),
+          played_at: game.played_at,
+          venue,
+          players: participants.map((p) => ({
+            name: p.display_name, avatarUrl: normalizeAvatarUrl(p.avatar_url), score: p.score, place: p.placement,
+            tag: specials.filter((s) => s.players.includes(p)).map((s) => `${s.special.emoji} ${s.special.name}`)[0] || null,
+          })),
+        }, placesCard);
+      }
+      if (specials.length) flourish = `${specials[0].special.emoji} ${specials[0].special.name}!`;
+    }
     const data = {
       game_type: game.game_type,
+      custom: league.cfg.custom, // stored game: chip in its own colour
       flourish,
       // Format chip only when the sport plays more than one format.
-      format_badge: sportFormats(league.sport).length > 1 ? game.game_type : null,
+      format_badge: league.cfg.custom
+        ? formatLabel(league.cfg, game.game_type)
+        : (sportFormats(league.sport).length > 1 ? game.game_type : null),
       league_name: league.name,
       accent: league.accent,
       played_at: game.played_at,
@@ -156,7 +183,7 @@ router.get('/game/:id.png', async (req, res) => {
       team2: team2.map((p) => ({ name: p.display_name, avatarUrl: normalizeAvatarUrl(p.avatar_url) })),
       t1Score: team1[0].score,
       t2Score: team2[0].score,
-      venue: game.venue_name || null,
+      venue,
       // Note: weather_json stores condition but no emoji field — the template
       // derives the emoji from condition via its WEATHER_EMOJI lookup.
       weather: weather
@@ -238,7 +265,7 @@ router.get('/player/:id.png', async (req, res) => {
     // Individual rank: 1v1 standings, or the all-games 'players' view for a
     // partners-only sport (it has no 1v1 games).
     const sportKey = scoped ? scoped.sport : DEFAULT_SPORT;
-    const individualView = sportFormats(sportKey).includes('1v1') ? '1v1' : 'players';
+    const individualView = headlineView(scoped ? scoped.cfg : DEFAULT_SPORT);
     const rank_1v1 = await computeRank1v1(db, id, leagueId, individualView);
     const rank_2v2 = await computeBestRank2v2(db, id, leagueId);
 
@@ -280,13 +307,15 @@ router.get('/standings.png', async (req, res) => {
   try {
     const db = getDb();
     const league = await resolveLeague(db, { slug: req.query.league || 'cornhole249' });
-    const views = sportFormats(league.sport).includes('1v1') ? ['1v1', '2v2'] : ['players', '2v2'];
+    const views = league.cfg.custom
+      ? [...new Set([headlineView(league.cfg), 'players', ...league.cfg.gameTypes])]
+      : sportFormats(league.sport).includes('1v1') ? ['1v1', '2v2'] : ['players', '2v2'];
     const type = views.includes(req.query.type) ? req.query.type : views[0];
     const season = req.query.season ? parseInt(req.query.season) : null;
 
     const rows = type === '2v2'
       ? await buildStandings2v2(db, season, league.id)
-      : await buildStandings1v1(db, season, league.id, type === 'players' ? null : '1v1');
+      : await buildStandings1v1(db, season, league.id, type === 'players' ? null : type);
 
     const label = formatLabel(league.sport, type);
     const period_label = season

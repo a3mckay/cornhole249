@@ -113,6 +113,55 @@ describe('score_verify_mode', () => {
   });
 });
 
+describe('both_submit: only the other side can confirm a game', () => {
+  const LEAGUE = '/api/l/cornhole249/games';
+  const submit = async (userId, body) => request(app).post(LEAGUE).set('Cookie', await loginAs(userId)).send(body);
+  const side = (ids, score) => ids.map((user_id) => ({ user_id, score }));
+  const count = (table) => rawTestDb.prepare(`SELECT COUNT(*) c FROM ${table}`).get().c;
+
+  beforeEach(() => {
+    rawTestDb.exec('DELETE FROM pending_game_submissions');
+    setupUser(4, 'Dan');
+    addMember(4, 1, 'player');
+    setLeague({ score_verify_mode: 'both_submit' });
+  });
+
+  test('submitting twice does not confirm your own game, either way round', async () => {
+    expect((await submit(1, game(1, 2))).status).toBe(202);
+    expect((await submit(1, game(1, 2))).status).toBe(202);
+    const flipped = await submit(1, { game_type: '1v1', team1: side([2], 15), team2: side([1], 21) });
+    expect(flipped.status).toBe(202);
+    expect(count('games')).toBe(0);
+  });
+
+  test('a partner on the same side cannot confirm it; an opponent can', async () => {
+    const doubles = { game_type: '2v2', team1: side([1, 2], 21), team2: side([3, 4], 15) };
+    expect((await submit(1, doubles)).status).toBe(202);
+    expect((await submit(2, doubles)).status).toBe(202);
+    expect(count('games')).toBe(0);
+    const confirmed = await submit(3, doubles);
+    expect(confirmed.status).toBe(201);
+    expect(confirmed.body.status).toBe('official');
+  });
+
+  test('an opponent whose score differs still makes it disputed', async () => {
+    await submit(1, game(1, 2));
+    const res = await submit(2, { game_type: '1v1', team1: side([2], 21), team2: side([1], 15) });
+    expect(res.status).toBe(201);
+    expect(res.body.status).toBe('disputed');
+  });
+
+  test('with several games waiting, each is confirmed by the entry that agrees', async () => {
+    const g = (a, b) => ({ game_type: '1v1', team1: side([1], a), team2: side([2], b) });
+    await submit(1, g(21, 15));
+    await submit(1, g(21, 9));
+    const second = await submit(2, g(21, 9));
+    const first = await submit(2, g(21, 15));
+    expect([second.body.status, first.body.status]).toEqual(['official', 'official']);
+    expect(count('pending_game_submissions')).toBe(0);
+  });
+});
+
 describe('tournament_create_policy', () => {
   beforeEach(() => setLeague({ plan_override: 'pro' })); // tournaments are Pro-gated
 

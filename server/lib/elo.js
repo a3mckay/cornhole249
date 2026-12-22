@@ -9,6 +9,38 @@ const K = 32;
 const CUTTHROAT_K = 48;
 const CUTTHROAT_SCORE = { 1: 0.80, 2: 0.20, 3: 0.00 };
 
+// Free-for-all (stored games, 3 to 12 players): the same idea as cutthroat, and
+// exactly the same numbers with three players. Below the winner, what's left is
+// split so each place earns more than the next and last place earns nothing.
+// The winner's share never drops under half, so winning always beats 2nd.
+function ffaShares(n) {
+  if (n === 3) return [CUTTHROAT_SCORE[1], CUTTHROAT_SCORE[2], CUTTHROAT_SCORE[3]];
+  const winner = Math.max(0.5, 0.8 - 0.1 * (n - 3));
+  const weights = Array.from({ length: n - 1 }, (_, i) => n - 2 - i);
+  const total = weights.reduce((a, b) => a + b, 0) || 1;
+  return [winner, ...weights.map((w) => ((1 - winner) * w) / total)];
+}
+const ffaK = (n) => Math.min(64, 16 * n);
+
+/** Rating changes for one free-for-all. Players level on a place split its shares. */
+function ffaDeltas(ranked, elos) {
+  const n = ranked.length;
+  const shares = ffaShares(n);
+  const rating = (p) => elos[p.user_id] || 1000;
+  const expRaw = ranked.map((a) => ranked.reduce(
+    (s, b) => (b === a ? s : s + expectedScore(rating(a), rating(b))), 0,
+  ));
+  const expTotal = expRaw.reduce((a, b) => a + b, 0) || 1;
+  return ranked.map((p, i) => {
+    const level = ranked.filter((o) => o.placement === p.placement).length;
+    let share = shares[p.placement - 1];
+    if (level > 1) {
+      share = shares.slice(p.placement - 1, p.placement - 1 + level).reduce((a, b) => a + b, 0) / level;
+    }
+    return ffaK(n) * (share - expRaw[i] / expTotal);
+  });
+}
+
 /**
  * Calculate expected score for player A against player B
  */
@@ -142,6 +174,16 @@ function recalculateAllElos(games, participants, resolveSport) {
       }
     }
 
+    if (game.game_type === 'ffa') {
+      const ranked = [...team1, ...team2].sort((a, b) => a.placement - b.placement);
+      if (ranked.length < 3 || ranked.some((p) => !p.placement)) continue;
+      ffaDeltas(ranked, elos).forEach((delta, i) => {
+        const id = ranked[i].user_id;
+        elos[id] = Math.round((elos[id] || 1000) + delta);
+      });
+      continue;
+    }
+
     // Average Elo per team
     const avgElo1 =
       team1.reduce((s, p) => s + (elos[p.user_id] || 1000), 0) / team1.length;
@@ -208,4 +250,4 @@ function recalculateAllElosBySport(games, participants, resolveSport) {
   return result;
 }
 
-module.exports = { expectedScore, winProbability, updateElo, marginMultiplier, recalculateAllElos, recalculateAllElosBySport };
+module.exports = { expectedScore, winProbability, updateElo, marginMultiplier, recalculateAllElos, recalculateAllElosBySport, ffaShares, ffaDeltas };

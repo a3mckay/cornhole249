@@ -395,6 +395,7 @@ function gameCard(game) {
               style: {
                 background: game.game_type === '2v2' ? '#E9D5FF' : '#FCE7D2',
                 color: game.game_type === '2v2' ? '#7C3AED' : '#9A4F0E',
+                ...(game.custom ? { background: soft(0.14), color: C.primary } : {}),
                 padding: '4px 14px',
                 borderRadius: 999,
                 fontSize: 18,
@@ -456,11 +457,12 @@ function gameCard(game) {
         h(
           'div',
           { style: { display: 'flex', alignItems: 'center', gap: 10 } },
-          h('span', null, '📍'),
+          // Card and board games are often logged with no place at all.
+          game.custom && !game.venue ? null : h('span', null, '📍'),
           h(
             'span',
             { style: { fontWeight: 700, color: C.textPrimary } },
-            game.venue || 'Somewhere'
+            game.venue || (game.custom ? ' ' : 'Somewhere')
           )
         ),
         // Whole-game flourish (euchre: 🦨 Skunked! / 😬 Nail-biter), in the
@@ -516,6 +518,59 @@ function gameCard(game) {
       )
     )
   );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// PLACES CARD — a free-for-all game: one row per player, best finish first.
+// ─────────────────────────────────────────────────────────────────────────────
+const MEDALS = { 1: '🥇', 2: '🥈', 3: '🥉' };
+function placesCard(game) {
+  const date = new Date(game.played_at).toLocaleDateString('en-CA', { weekday: 'long', month: 'long', day: 'numeric' });
+  // Rows shrink to fit: big for three players, compact for six.
+  const shown = game.players.slice(0, 6);
+  const more = game.players.length - shown.length;
+  const big = shown.length <= 4;
+  const small = { fontFamily: 'Nunito', fontSize: 20, color: C.textSecondary };
+
+  const Row = (p) => h(
+    'div',
+    {
+      style: {
+        display: 'flex', alignItems: 'center', gap: 20,
+        padding: big ? '12px 28px' : '3px 24px', marginBottom: big ? 12 : 6,
+        borderRadius: 20,
+        background: p.place === 1 ? soft(0.10) : 'rgba(44,36,22,0.03)',
+        border: p.place === 1 ? `3px solid ${C.primary}` : '2px solid rgba(44,36,22,0.10)',
+      },
+    },
+    h('div', { style: { display: 'flex', width: 52, justifyContent: 'center', fontSize: big ? 40 : 28, fontFamily: 'Nunito', fontWeight: 900, color: C.textSecondary } },
+      MEDALS[p.place] || String(p.place)),
+    Avatar(p.name, big ? 64 : 40, p.avatarUrl),
+    h('div', { style: { display: 'flex', flex: 1, fontFamily: 'Nunito', fontSize: big ? 32 : 24, fontWeight: 700, color: C.textPrimary } }, p.name),
+    p.tag ? h('div', {
+      style: {
+        display: 'flex', padding: '4px 16px', borderRadius: 999, fontFamily: 'Nunito', fontWeight: 900, fontSize: big ? 22 : 18,
+        background: soft(0.12), border: `2px solid ${soft(0.45)}`, color: C.primary,
+      },
+    }, p.tag) : null,
+    h('div', {
+      style: { display: 'flex', width: 150, justifyContent: 'flex-end', fontFamily: 'Abril Fatface', fontSize: big ? 64 : 36, lineHeight: 1, color: p.place === 1 ? C.primary : C.textSecondary },
+    }, String(p.score)),
+  );
+
+  return frame(h(
+    'div',
+    { style: { display: 'flex', flexDirection: 'column', flex: 1, justifyContent: 'space-between' } },
+    h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center' } },
+      h('div', { style: { ...small, fontSize: 22, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 12 } },
+        h('div', { style: { background: soft(0.14), color: C.primary, padding: '4px 14px', borderRadius: 999, fontSize: 18, fontWeight: 900 } }, game.format_badge),
+        h('span', null, game.league_name)),
+      h('div', { style: small }, date)),
+    h('div', { style: { display: 'flex', flexDirection: 'column' } }, ...shown.map(Row)),
+    h('div', { style: { ...small, display: 'flex', alignItems: 'center', gap: 10 } },
+      game.venue ? h('span', null, '📍') : null,
+      h('span', { style: { fontWeight: 700, color: C.textPrimary } }, [game.venue, more > 0 ? `+ ${more} more` : null].filter(Boolean).join(' · ') || ' ')),
+  ));
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1380,6 +1435,7 @@ function withAccent(cardFn) {
 
 module.exports = {
   gameCard: withAccent(gameCard),
+  placesCard: withAccent(placesCard),
   playerCard: withAccent(playerCard),
   standingsCard: withAccent(standingsCard),
   tournamentOverviewCard: withAccent(tournamentOverviewCard),

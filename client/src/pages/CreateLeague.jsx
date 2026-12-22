@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { leaguesApi } from '../api';
 import { useAuth } from '../hooks/useAuth';
-import { SPORTS, DEFAULT_SPORT, getSport } from '../sports';
+import { allSports, DEFAULT_SPORT, getSport, useStoredSports } from '../sports';
 
 export default function CreateLeague() {
   const { user, refreshUser } = useAuth();
@@ -12,6 +12,7 @@ export default function CreateLeague() {
   const [tagline, setTagline] = useState('');
   const [isPublic, setIsPublic] = useState(true);
   const [sport, setSport] = useState(DEFAULT_SPORT);
+  useStoredSports(); // stored games join the list when they arrive
   const [rules, setRules] = useState('hamilton');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -75,7 +76,7 @@ export default function CreateLeague() {
           Create a League
         </h1>
         <p className="font-ui text-sm mb-6" style={{ color: 'var(--color-text-secondary)' }}>
-          Set up your own {(SPORTS[sport] || SPORTS[DEFAULT_SPORT]).displayName.toLowerCase()} league and invite your crew.
+          Set up your own {getSport(sport).displayName.toLowerCase()} league and invite your crew.
         </p>
 
         <form onSubmit={handleSubmit} className="flex flex-col gap-5">
@@ -118,7 +119,7 @@ export default function CreateLeague() {
               Sport
             </label>
             <div className="grid grid-cols-2 gap-3">
-              {Object.values(SPORTS).map((s) => (
+              {allSports().map((s) => (
                 <button
                   key={s.key}
                   type="button"

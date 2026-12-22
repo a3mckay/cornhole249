@@ -88,13 +88,62 @@ const FULL_COLS = [
   { key: 'last5', label: 'Last 5' },
 ];
 
+// Stored games' free-for-all: finishing places instead of a win/loss margin.
+const FFA_COLS = [
+  { key: 'rank', label: '#', width: '2rem' },
+  { key: 'name', label: 'Player', width: 'auto' },
+  { key: 'gp', label: 'GP' },
+  { key: 'wins', label: '🥇 1st' },
+  { key: 'seconds', label: '🥈 2nd' },
+  { key: 'thirds', label: '🥉 3rd' },
+  { key: 'pts', label: 'Pts' },
+  { key: 'win_pct', label: 'Win%' },
+  { key: 'avg_place', label: 'Avg place', lowFirst: true },
+  { key: 'avg_score', label: 'Avg score' },
+  { key: 'streak', label: 'Streak' },
+  { key: 'last5', label: 'Last 5' },
+];
+
+/** A stored game's own columns (🦨), straight after Win%. */
+const withSpecials = (cols, game) => cols.flatMap((c) => (c.key === 'win_pct'
+  ? [c, ...game.specials.filter((s) => s.column).map((s) => ({
+    key: `stat:${s.key}`, stat: s.key, label: s.emoji, title: `${s.name}s given`,
+  }))]
+  : [c]));
+
+const valueOf = (row, key) => (key.startsWith('stat:') ? row.stats?.[key.slice(5)] : row[key]) ?? 0;
+
+const signed = (n) => (n > 0 ? `+${n}` : n);
+
+/** Everything right of the name, by column. */
+function Cell({ col, row }) {
+  const base = 'px-3 py-2 tabular-nums';
+  const value = valueOf(row, col.key);
+  switch (col.key) {
+    case 'wins': return <td className={`${base} text-green-300 font-semibold`}>{value}</td>;
+    case 'losses':
+    case 'last_place': return <td className={`${base} text-red-300`}>{value}</td>;
+    case 'pts': return <td className={`${base} font-bold text-amber-300`}>{value}</td>;
+    case 'win_pct': return <td className={base}>{value}%</td>;
+    case 'plus_minus':
+      return <td className={`${base} font-semibold`} style={{ color: value > 0 ? '#86efac' : value < 0 ? '#fca5a5' : undefined }}>{signed(value)}</td>;
+    case 'streak': return <td className="px-3 py-2"><StreakBadge streak={row.streak} /></td>;
+    case 'last5': return <td className="px-3 py-2"><Last5Dots last5={row.last5 || []} /></td>;
+    default: return <td className={base} title={col.title}>{value}</td>;
+  }
+}
+
 // showSkunks: euchre adds a 🦨 column (wins where the other team never scored).
-export default function StandingsTable({ data, type = '1v1', cutthroat = false, showSkunks = false }) {
-  const COLS = cutthroat
-    ? CUTTHROAT_COLS
-    : showSkunks
-      ? FULL_COLS.flatMap((c) => (c.key === 'plus_minus' ? [{ key: 'skunks', label: '🦨' }, c] : [c]))
-      : FULL_COLS;
+// game: a stored game's config, for its places view and its own columns.
+export default function StandingsTable({ data, type = '1v1', cutthroat = false, showSkunks = false, game = null }) {
+  let COLS = FULL_COLS;
+  if (cutthroat) COLS = CUTTHROAT_COLS;
+  else if (game) COLS = withSpecials(type === 'ffa' ? FFA_COLS : FULL_COLS, game);
+  else if (showSkunks) {
+    COLS = FULL_COLS.flatMap((c) => (c.key === 'plus_minus'
+      ? [{ key: 'skunks', label: '🦨', title: 'Skunks: wins where the other team never scored' }, c]
+      : [c]));
+  }
   // Pair rows (2v2 partnerships) vs individual rows ('1v1', 'players', cutthroat).
   const isPairs = type === '2v2';
   const lp = useLeaguePath();
@@ -110,7 +159,7 @@ export default function StandingsTable({ data, type = '1v1', cutthroat = false, 
 
   const handleSort = (key) => {
     if (key === sortKey) setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
-    else { setSortKey(key); setSortDir('desc'); }
+    else { setSortKey(key); setSortDir(COLS.find((c) => c.key === key)?.lowFirst ? 'asc' : 'desc'); }
   };
 
   const sorted = [...data].sort((a, b) => {
@@ -125,14 +174,14 @@ export default function StandingsTable({ data, type = '1v1', cutthroat = false, 
       const bVal = parseStreak(b.streak);
       return sortDir === 'asc' ? aVal - bVal : bVal - aVal;
     }
-    const aVal = a[sortKey] ?? 0;
-    const bVal = b[sortKey] ?? 0;
+    const aVal = valueOf(a, sortKey);
+    const bVal = valueOf(b, sortKey);
     return sortDir === 'asc' ? aVal - bVal : bVal - aVal;
   });
 
   return (
     <ScrollFade className="chalkboard">
-      <table className="w-full text-sm min-w-[640px]">
+      <table className={`w-full text-sm ${game && type === 'ffa' ? 'min-w-[900px]' : 'min-w-[640px]'}`}>
         <thead>
           <tr>
             {COLS.map((col) => (
@@ -142,7 +191,7 @@ export default function StandingsTable({ data, type = '1v1', cutthroat = false, 
                 style={{ width: col.width }}
                 onClick={() => col.key !== 'last5' && handleSort(col.key)}
               >
-                {col.label}
+                {col.title ? <span role="img" aria-label={col.title}>{col.label}</span> : col.label}
                 {sortKey === col.key && (
                   <span className="ml-1 opacity-60">{sortDir === 'asc' ? '↑' : '↓'}</span>
                 )}
@@ -205,37 +254,7 @@ export default function StandingsTable({ data, type = '1v1', cutthroat = false, 
                     </Link>
                   )}
                 </td>
-                <td className="px-3 py-2 tabular-nums">{row.gp}</td>
-                <td className="px-3 py-2 tabular-nums text-green-300 font-semibold">{row.wins}</td>
-                {cutthroat ? (
-                  <>
-                    <td className="px-3 py-2 tabular-nums">{row.runner_up}</td>
-                    <td className="px-3 py-2 tabular-nums text-red-300">{row.last_place}</td>
-                    <td className="px-3 py-2 tabular-nums font-bold text-amber-300">{row.pts}</td>
-                    <td className="px-3 py-2 tabular-nums">{row.win_pct}%</td>
-                  </>
-                ) : (
-                  <>
-                    <td className="px-3 py-2 tabular-nums text-red-300">{row.losses}</td>
-                    <td className="px-3 py-2 tabular-nums font-bold text-amber-300">{row.pts}</td>
-                    <td className="px-3 py-2 tabular-nums">{row.win_pct}%</td>
-                    {showSkunks && (
-                      <td className="px-3 py-2 tabular-nums" title="Skunks: wins where the other team never scored">{row.skunks ?? 0}</td>
-                    )}
-                    <td
-                      className="px-3 py-2 tabular-nums font-semibold"
-                      style={{ color: row.plus_minus > 0 ? '#86efac' : row.plus_minus < 0 ? '#fca5a5' : undefined }}
-                    >
-                      {row.plus_minus > 0 ? '+' : ''}{row.plus_minus}
-                    </td>
-                    <td className="px-3 py-2">
-                      <StreakBadge streak={row.streak} />
-                    </td>
-                    <td className="px-3 py-2">
-                      <Last5Dots last5={row.last5 || []} />
-                    </td>
-                  </>
-                )}
+                {COLS.slice(2).map((col) => <Cell key={col.key} col={col} row={row} />)}
               </tr>
             );
           })}

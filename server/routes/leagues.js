@@ -24,12 +24,15 @@ function redactLeague(league, { role = null, isSiteAdmin = false } = {}) {
   if (!isMember) delete out.short_code;
   return out;
 }
+/** A stored game as this league plays it, for the client's registry. */
+const sportConfig = (league) => (isStoredSport(league.sport) ? { sport_config: leagueSport(league) } : {});
 const { getDb, sql } = require('../db');
 const { requireAuth } = require('../middleware/auth');
 const { isPro, hasVenuePlan, leagueHasProAccess, isLeagueAtFreeCap, FREE_MEMBER_CAP } = require('../lib/plan');
 const { leaguePreview } = require('../lib/leaguePreview');
 const { sendJoinRequestEmail, sendJoinApprovedEmail, sendJoinDeniedEmail } = require('../lib/email');
-const { isLiveSport, DEFAULT_SPORT } = require('../lib/sports');
+const { isLiveSport, DEFAULT_SPORT, leagueSport, isStoredSport, storedDefinition } = require('../lib/sports');
+const { cleanSettings, cleanHouseRules } = require('../lib/gameDefs');
 const { recomputeAllSportRatings } = require('../lib/sportRatings');
 const { mergePlayers, recomputeOfficialRatings, isPlaceholder, leagueFootprint } = require('../lib/mergePlayers');
 
@@ -182,6 +185,7 @@ router.get('/:slug', async (req, res) => {
 
     res.json({
       ...redactLeague(league, { role: viewerRole, isSiteAdmin: !!req.session?.isAdmin }),
+      ...sportConfig(league),
       member_count: parseInt(league.member_count),
       // join_code is only ever looked up for owners/admins (null otherwise).
       join_code: joinCode,
@@ -323,7 +327,7 @@ router.patch('/:slug', requireAuth, async (req, res) => {
       name, is_public, rules, use_case, tagline, custom_rules_json, theme_json,
       score_submit_policy, tournament_create_policy,
       score_submit_allowed_ids, tournament_create_allowed_ids,
-      score_verify_mode, race_to_target, house_rules_json,
+      score_verify_mode, race_to_target, house_rules_json, sport_settings_json,
     } = req.body;
     const updates = {};
     if (name !== undefined) {
@@ -387,25 +391,33 @@ router.patch('/:slug', requireAuth, async (req, res) => {
       }
     }
 
-    // Euchre house rules: { stick_the_dealer: true, … } — known keys, booleans
+    // A stored game's settings (formats, game length). Only affects new games:
+    // each game keeps the settings it was logged under. null = the defaults.
+    if (sport_settings_json !== undefined) {
+      const def = storedDefinition(league.sport);
+      if (!def) return res.status(400).json({ error: "This sport doesn't have game settings" });
+      if (sport_settings_json === null) {
+        updates.sport_settings_json = null;
+      } else {
+        const { settings, error } = cleanSettings(def, sport_settings_json);
+        if (error) return res.status(400).json({ error });
+        updates.sport_settings_json = JSON.stringify(settings);
+      }
+    }
+
+    // House rules: { stick_the_dealer: true, … } — known keys, booleans
     // only, and only for sports that have house rules. null clears them.
     if (house_rules_json !== undefined) {
-      if (league.sport !== 'euchre') {
-        return res.status(400).json({ error: 'House rules are only available for euchre leagues' });
+      const storedHouseRules = storedDefinition(league.sport)?.houseRules;
+      if (league.sport !== 'euchre' && !storedHouseRules?.length) {
+        return res.status(400).json({ error: "This sport doesn't have house rules" });
       }
       if (house_rules_json === null) {
         updates.house_rules_json = null;
       } else {
-        const { HOUSE_RULE_KEYS } = require('../lib/euchre');
-        if (typeof house_rules_json !== 'object' || Array.isArray(house_rules_json)) {
-          return res.status(400).json({ error: 'house_rules_json must be an object' });
-        }
-        const clean = {};
-        for (const [k, v] of Object.entries(house_rules_json)) {
-          if (!HOUSE_RULE_KEYS.includes(k)) return res.status(400).json({ error: `Unknown house rule: ${k}` });
-          if (typeof v !== 'boolean') return res.status(400).json({ error: `House rule ${k} must be true or false` });
-          clean[k] = v;
-        }
+        const known = storedHouseRules ? storedHouseRules.map((h) => h.key) : require('../lib/euchre').HOUSE_RULE_KEYS;
+        const { rules: clean, error } = cleanHouseRules(known, house_rules_json);
+        if (error) return res.status(400).json({ error });
         updates.house_rules_json = JSON.stringify(clean);
       }
     }
@@ -419,7 +431,7 @@ router.patch('/:slug', requireAuth, async (req, res) => {
       .returningAll()
       .executeTakeFirstOrThrow();
 
-    res.json(updated);
+    res.json({ ...updated, ...sportConfig(updated) });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
@@ -1296,6 +1308,7 @@ router.delete('/:slug', requireAuth, async (req, res) => {
     const id = league.id;
     await db.transaction().execute(async (trx) => {
       // Grandchildren first (rows keyed off this league's games / tournaments).
+      await sql`DELETE FROM game_stats WHERE game_id IN (SELECT id FROM games WHERE league_id = ${id})`.execute(trx);
       await sql`DELETE FROM game_participants WHERE game_id IN (SELECT id FROM games WHERE league_id = ${id})`.execute(trx);
       await sql`DELETE FROM tournament_matches WHERE tournament_id IN (SELECT id FROM tournaments WHERE league_id = ${id})`.execute(trx);
       // Every league-scoped table (explicit + ordered; never relies on cascades).

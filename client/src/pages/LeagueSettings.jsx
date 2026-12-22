@@ -6,7 +6,8 @@ import { useLeague, leaguePath } from '../contexts/LeagueContext';
 import UpgradeModal from '../components/UpgradeModal';
 import InviteKit from '../components/InviteKit';
 import { useInstallPrompt } from '../hooks/useInstallPrompt';
-import { getSport } from '../sports';
+import { getSport, customGame } from '../sports';
+import GameSettingsCard from '../components/GameSettingsCard';
 import { HOUSE_RULES } from '../lib/euchre';
 
 const ROLE_BADGE = {
@@ -26,7 +27,9 @@ export default function LeagueSettings() {
   // new sport inherits the wrong settings (cornhole rules leaked into pool once).
   const hasScoringRules = !!getSport(sport).scoringRules;
   const hasRaceToTarget = !!getSport(sport).raceToTarget;
-  const hasHouseRules = !!getSport(sport).houseRules;
+  const game = customGame(sport); // Cribbage and other stored games
+  const houseRuleList = game ? game.houseRules : (getSport(sport).houseRules ? HOUSE_RULES : []);
+  const hasHouseRules = houseRuleList.length > 0;
   // Euchre house rules save as soon as they're toggled.
   const [houseRulesSaving, setHouseRulesSaving] = useState(null); // key being saved
   const [houseRulesError, setHouseRulesError] = useState('');
@@ -1686,22 +1689,25 @@ export default function LeagueSettings() {
         </div>
       )}
 
-      {/* Euchre house rules — shown on this league's Rules page */}
+      {/* Stored games: formats and game length */}
+      {canManage && game && <GameSettingsCard game={game} />}
+
+      {/* House rules — shown on this league's Rules page */}
       {canManage && hasHouseRules && (
         <div className="card p-6">
           <h2 className="font-display text-xl mb-1" style={{ color: 'var(--color-text-primary)' }}>
-            ♠️ House rules
+            {getSport(sport).emoji} House rules
           </h2>
           <p className="font-ui text-sm mb-5" style={{ color: 'var(--color-text-secondary)' }}>
             Tick the house rules your table plays. They appear on this league's Rules page. Saved as you toggle.
           </p>
           <div className="flex flex-col gap-4">
-            {HOUSE_RULES.map((r) => {
+            {houseRuleList.map((r) => {
               const on = !!(houseRules || {})[r.key];
               return (
                 <div key={r.key} className="flex items-start justify-between gap-4">
                   <div>
-                    <div className="font-ui font-semibold text-sm" style={{ color: 'var(--color-text-primary)' }}>{r.emoji} {r.label}</div>
+                    <div className="font-ui font-semibold text-sm" style={{ color: 'var(--color-text-primary)' }}>{r.emoji ? `${r.emoji} ` : ''}{r.label}</div>
                     <p className="font-ui text-xs mt-0.5" style={{ color: 'var(--color-text-secondary)' }}>{r.text}</p>
                   </div>
                   <button

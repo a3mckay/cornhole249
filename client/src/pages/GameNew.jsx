@@ -4,8 +4,10 @@ import { gamesApi, venuesApi, usersApi } from '../api';
 import { useAuth } from '../hooks/useAuth';
 import { useLeague, useLeaguePath } from '../contexts/LeagueContext';
 import { capture } from '../lib/analytics';
-import { getSport, EIGHT_BALL_END_CONDITIONS, sportFormats } from '../sports';
+import { getSport, EIGHT_BALL_END_CONDITIONS, customGame, gameTypes, formatLabel } from '../sports';
 import EuchreScoreEntry, { EMPTY_EUCHRE, euchreScores, euchreEntryError } from '../components/EuchreScoreEntry';
+import StoredScoreEntry from '../components/StoredScoreEntry';
+import { sidesFor, sidesError, sidesPayload, pickedPlayers } from '../lib/gameEntry';
 
 function PlayerSelect({ players, value, onChange, exclude, label, loading }) {
   // Convert all IDs to numbers for a type-safe comparison
@@ -60,8 +62,13 @@ export default function GameNew({ onAchievement }) {
   const [poolWinner, setPoolWinner] = useState('team1'); // win/loss mode: which team won
   const [runnerUp, setRunnerUp] = useState('p1'); // cutthroat: which loser finished 2nd ('p1'|'p2')
 
+  // Games stored in the database (Cribbage, …) share one form: a row per side
+  // with its score, and the result worked out from the scores.
+  const game = customGame(sport);
+  const [sides, setSides] = useState([]);
+
   // Formats this sport plays (cornhole: 1v1/2v2; a partners-only sport: 2v2).
-  const formats = sportFormats(sport);
+  const formats = gameTypes(sport);
   const [gameType, setGameType] = useState(formats[0]);
   // The sport loads asynchronously — keep the chosen type one it plays.
   useEffect(() => {
@@ -113,6 +120,18 @@ export default function GameNew({ onAchievement }) {
     if (user) setT1p1((prev) => prev || user.id);
   }, [user]);
 
+  // Lay out the rows for the chosen format, keeping anyone already picked.
+  useEffect(() => {
+    if (!game || !game.gameTypes.includes(gameType)) return;
+    setSides((prev) => {
+      const picked = pickedPlayers(prev);
+      return sidesFor(game, gameType, picked.length ? picked : [user?.id].filter(Boolean));
+    });
+  }, [game?.key, gameType, user?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const pickPlayer = (i, m, id) => setSides((prev) => prev.map((s, n) => (
+    n === i ? { ...s, players: s.players.map((p, k) => (k === m ? id || '' : p)) } : s
+  )));
+
   // For pool, the effective game_type is derived from the variant + singles/
   // doubles toggle. Cutthroat = 1 winner (team1) + 2 losers (team2).
   const isCutthroat = isPool && gameVariant === 'cutthroat';
@@ -142,11 +161,13 @@ export default function GameNew({ onAchievement }) {
   const selectedIds = [t1p1, t1p2, t2p1, t2p2].filter(Boolean);
   const hasDuplicates = new Set(selectedIds).size !== selectedIds.length;
   // Step 2 can continue once everyone's picked and the result is complete.
-  const step2Ready = !!allSelected() && !hasDuplicates && (
-    isEuchre
-      ? !euchreEntryError(euchre, {})
-      : (isCutthroat || winLossMode || (!!t1score && !!t2score))
-  );
+  const step2Ready = game
+    ? !sidesError(game, gameType, sides)
+    : !!allSelected() && !hasDuplicates && (
+      isEuchre
+        ? !euchreEntryError(euchre, {})
+        : (isCutthroat || winLossMode || (!!t1score && !!t2score))
+    );
 
   const getLocationForNew = () => {
     setGeoLoading(true);
@@ -196,6 +217,12 @@ export default function GameNew({ onAchievement }) {
 
   const validate = () => {
     const errs = [];
+    if (game) {
+      const err = sidesError(game, gameType, sides);
+      if (err) errs.push(err);
+      if (newVenueNeedsLocation) errs.push('Location is required to track weather for this game');
+      return errs;
+    }
     if (!allSelected()) errs.push('Select all players');
     if (hasDuplicates) errs.push('A player cannot be on both teams');
     if (isEuchre) {
@@ -267,8 +294,7 @@ export default function GameNew({ onAchievement }) {
         played_at: new Date(playedAt).toISOString(),
         season: new Date(playedAt).getFullYear(),
         venue_id: finalVenueId || null,
-        team1,
-        team2,
+        ...(game ? sidesPayload(gameType, sides) : { team1, team2 }),
       };
       if (isPool) {
         payload.game_variant = gameVariant;
@@ -278,14 +304,14 @@ export default function GameNew({ onAchievement }) {
         }
       }
 
-      const game = await gamesApi.create(payload);
+      const saved = await gamesApi.create(payload);
 
       capture('game_logged', { game_type: effectiveType, sport, variant: isPool ? gameVariant : undefined });
       // pending = submitted to both_submit queue, no game id yet
-      if (game.pending) {
+      if (saved.pending) {
         navigate(lp('games'), { state: { pendingSubmission: true } });
       } else {
-        navigate(lp(`games/${game.id}`));
+        navigate(lp(`games/${saved.id}`));
       }
     } catch (err) {
       setErrors([err.response?.data?.error || 'Failed to submit game']);
@@ -343,6 +369,7 @@ export default function GameNew({ onAchievement }) {
               <div className="font-display text-base" style={{ color: 'var(--color-text-primary)' }}>🎯 Single game</div>
               <div className="text-xs font-ui" style={{ color: 'var(--color-text-secondary)' }}>Log one result</div>
             </div>
+            {(!game || game.formats.length > 0) && (
             <button
               type="button"
               onClick={() => navigate(lp('matches/new'))}
@@ -352,6 +379,7 @@ export default function GameNew({ onAchievement }) {
               <div className="font-display text-base">🏆 Best of # →</div>
               <div className="text-xs font-ui" style={{ color: 'var(--color-text-secondary)' }}>Log a series</div>
             </button>
+            )}
           </div>
         )}
 
@@ -369,8 +397,36 @@ export default function GameNew({ onAchievement }) {
           </div>
         )}
 
+        {/* Step 1 (stored games): the formats this league plays */}
+        {step === 1 && game && (
+          <div>
+            <h2 className="font-display text-2xl mb-3" style={{ color: 'var(--color-text-primary)' }}>{game.emoji} {game.displayName}</h2>
+            <div className="flex flex-col gap-3">
+              {formats.map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  aria-pressed={gameType === t}
+                  onClick={() => setGameType(t)}
+                  className="p-4 rounded-2xl border-2 text-center transition-all"
+                  style={{
+                    background: gameType === t ? 'color-mix(in srgb, var(--color-primary) 8%, transparent)' : 'var(--color-surface)',
+                    borderColor: gameType === t ? 'var(--color-primary)' : 'var(--color-border)',
+                  }}
+                >
+                  <div className="font-display text-2xl" style={{ color: 'var(--color-text-primary)' }}>{formatLabel(sport, t)}</div>
+                  <div className="text-sm font-ui" style={{ color: 'var(--color-text-secondary)' }}>{game.formatHints[t]}</div>
+                </button>
+              ))}
+            </div>
+            <button onClick={() => setStep(2)} className="btn btn-primary w-full mt-6">
+              Next →
+            </button>
+          </div>
+        )}
+
         {/* Step 1: Game Type */}
-        {step === 1 && !isPool && !isEuchre && (
+        {step === 1 && !isPool && !isEuchre && !game && (
           <div>
             <h2 className="font-display text-2xl mb-4" style={{ color: 'var(--color-text-primary)' }}>Select Game Type</h2>
             <div className="grid grid-cols-2 gap-4">
@@ -478,6 +534,27 @@ export default function GameNew({ onAchievement }) {
               </div>
             )}
 
+            {game && (
+              <StoredScoreEntry
+                cfg={game}
+                gameType={gameType}
+                sides={sides}
+                onChange={setSides}
+                nameOf={(id) => players.find((p) => p.id === id)?.display_name}
+                renderPicker={(i, m) => (
+                  <PlayerSelect
+                    players={players}
+                    loading={!playersLoaded}
+                    value={sides[i].players[m]}
+                    onChange={(id) => pickPlayer(i, m, id)}
+                    exclude={pickedPlayers(sides).filter((id) => id !== sides[i].players[m])}
+                    label={gameType === '2v2' ? `Player ${m + 1}` : `Player ${i + 1}`}
+                  />
+                )}
+              />
+            )}
+
+            {!game && (<>
             {/* Team 1 (cutthroat: the lone winner) */}
             <div className="mb-4">
               <div className="text-sm font-ui font-bold mb-2 uppercase tracking-wide" style={{ color: 'var(--color-primary)' }}>{isCutthroat ? 'Winner' : 'Team 1'}</div>
@@ -533,6 +610,8 @@ export default function GameNew({ onAchievement }) {
                 />
               )}
             </div>
+
+            </>)}
 
             {/* Euchre: who won + losing team's points (+ optional loners/euchres). */}
             {isEuchre && (

@@ -38,6 +38,17 @@ function swapIdInJsonArray(text, fromId, intoId) {
   return JSON.stringify([...new Set(out.map((v) => (typeof v === 'string' ? v : Number(v))))]);
 }
 
+/** Replace `fromId` in every { user_id } inside a stored game's waiting entry. */
+function swapUserIds(text, fromId, intoId) {
+  let extras;
+  try { extras = JSON.parse(text); } catch (_) { return null; }
+  let changed = false;
+  for (const row of [...(extras?.rows || []), ...(extras?.stats || [])]) {
+    if (row.user_id === fromId) { row.user_id = intoId; changed = true; }
+  }
+  return changed ? JSON.stringify(extras) : null;
+}
+
 /** Rewrite id-array columns in `table` (only rows whose text mentions the id). */
 async function swapJsonColumns(trx, table, columns, fromId, intoId) {
   let updated = 0;
@@ -152,6 +163,8 @@ async function mergePlayers(db, { fromId, intoId }) {
       ['join_requests', 'reviewed_by'],
       ['plan_override_audit', 'changed_by_user_id'],
       ['users', 'referred_by_user_id'],
+      ['game_stats', 'user_id'],
+      ['sports', 'created_by_user_id'],
     ];
     for (const [table, col] of simple) {
       await sql`UPDATE ${sql.table(table)} SET ${sql.ref(col)} = ${intoId} WHERE ${sql.ref(col)} = ${fromId}`.execute(trx);
@@ -162,6 +175,12 @@ async function mergePlayers(db, { fromId, intoId }) {
     // Player ids stored as JSON arrays.
     moved.brackets = await swapJsonColumns(trx, 'tournament_matches', ['team1_player_ids', 'team2_player_ids'], fromId, intoId);
     await swapJsonColumns(trx, 'pending_game_submissions', ['team1_player_ids', 'team2_player_ids'], fromId, intoId);
+    // A stored game's waiting entry also lists each player's score and stats.
+    const { rows: waiting } = await sql`SELECT id, extras_json FROM pending_game_submissions WHERE extras_json LIKE ${'%"user_id"%'}`.execute(trx);
+    for (const w of waiting) {
+      const next = swapUserIds(w.extras_json, fromId, intoId);
+      if (next) await sql`UPDATE pending_game_submissions SET extras_json = ${next} WHERE id = ${w.id}`.execute(trx);
+    }
     await swapJsonColumns(trx, 'matches', ['side1_player_ids', 'side2_player_ids'], fromId, intoId);
     await swapJsonColumns(trx, 'leagues', ['score_submit_allowed_ids', 'tournament_create_allowed_ids'], fromId, intoId);
 

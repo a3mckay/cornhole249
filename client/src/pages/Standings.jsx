@@ -6,7 +6,7 @@ import StandingsTable from '../components/StandingsTable';
 import ShareButton from '../components/ShareButton';
 import { standingsApi } from '../api';
 import { useLeague, useLeaguePath } from '../contexts/LeagueContext';
-import { standingsViews, formatLabel, getSport } from '../sports';
+import { standingsViews, formatLabel, getSport, customGame } from '../sports';
 
 // Pool variant tabs (sport === 'pool' only).
 const POOL_VARIANT_TABS = [
@@ -72,7 +72,7 @@ export default function Standings() {
     if (individual) {
       const userIds = data.slice(0, 8).map((r) => r.user_id);
       // 'players' charts every game the person played (any partner/format).
-      const histParams = type === 'players' ? { season } : { season, type: '1v1' };
+      const histParams = type === 'players' ? { season } : { season, type };
       Promise.all(
         userIds.map((id) => standingsApi.history(id, histParams).then((h) => ({ id, history: h })))
       ).then((results) => {
@@ -163,7 +163,7 @@ export default function Standings() {
               <button
                 key={t}
                 onClick={() => setType(t)}
-                className={`px-5 py-1.5 font-ui font-semibold text-sm transition-colors ${
+                className={`${views.length > 2 ? 'px-3 sm:px-5' : 'px-5'} py-1.5 font-ui font-semibold text-sm transition-colors ${
                   type === t
                     ? 'text-white'
                     : ''
@@ -196,13 +196,19 @@ export default function Standings() {
         </select>
       </div>
 
+      {customGame(sport)?.gameTypes.length > 1 && type === 'players' && (
+        <p className="font-ui text-xs -mt-2 mb-4" style={{ color: 'var(--color-text-secondary)' }}>
+          Every format added together.
+        </p>
+      )}
+
       {/* Table */}
       {loading ? (
         <div className="chalkboard p-8 text-center font-ui opacity-60">Loading standings...</div>
       ) : error ? (
         <div className="card text-center py-8 font-ui" style={{ color: 'var(--color-danger)' }}>{error}</div>
       ) : (
-        <StandingsTable data={data} type={isCutthroatTab ? '1v1' : type} cutthroat={isCutthroatTab} showSkunks={!!getSport(sport).skunk} />
+        <StandingsTable data={data} type={isCutthroatTab ? '1v1' : type} cutthroat={isCutthroatTab} showSkunks={!!getSport(sport).skunk} game={customGame(sport)} />
       )}
 
       {/* Win% Over Time Chart */}

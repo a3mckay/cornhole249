@@ -252,7 +252,7 @@ export default function Tournaments() {
     <div>
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-6">
         <h1 className="font-display text-4xl" style={{ color: 'var(--color-text-primary)' }}>Tournaments</h1>
-        {!!user?.is_admin && (
+        {!!user?.is_admin && formats.length > 0 && (
           <button
             onClick={() => plan === 'free' ? setShowUpgrade(true) : setShowCreate((s) => !s)}
             className="btn btn-primary self-start sm:self-auto"
@@ -388,8 +388,8 @@ export default function Tournaments() {
           })}
           {tournaments.length === 0 && (
             <div className="col-span-full card text-center py-12 font-ui" style={{ color: 'var(--color-text-secondary)' }}>
-              No tournaments yet.
-              {!!user?.is_admin && ' Create one above!'}
+              {formats.length ? 'No tournaments yet.' : "Brackets need two sides, and this league doesn't play a two-sided format."}
+              {!!user?.is_admin && formats.length > 0 && ' Create one above!'}
             </div>
           )}
         </div>

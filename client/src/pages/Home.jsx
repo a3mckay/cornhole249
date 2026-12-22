@@ -4,6 +4,7 @@ import { gamesApi, statsApi, tournamentsApi } from '../api';
 import { useLeague, leaguePath, useLeaguePath } from '../contexts/LeagueContext';
 import { useAuth } from '../hooks/useAuth';
 import GameCard from '../components/GameCard';
+import { customGame, formatLabel } from '../sports';
 import QRShare from '../components/QRShare';
 import TrashTalkBanner from '../components/TrashTalkBanner';
 
@@ -29,7 +30,7 @@ function StringLights() {
 }
 
 export default function Home() {
-  const { slug, leagueName, tagline, createdAt, userPendingRequest, shortCode } = useLeague();
+  const { slug, sport, leagueName, tagline, createdAt, userPendingRequest, shortCode } = useLeague();
   const lp = useLeaguePath();
   const { leagues, refreshUser } = useAuth();
   const navigate = useNavigate();
@@ -335,7 +336,7 @@ export default function Home() {
                         {t.name}
                       </div>
                       <div className="text-xs font-ui" style={{ color: 'var(--color-text-secondary)' }}>
-                        {t.game_type} · {t.format === 'single_elim' ? 'Single Elim' : 'Double Elim'}
+                        {customGame(sport) ? formatLabel(sport, t.game_type) : t.game_type} · {t.format === 'single_elim' ? 'Single Elim' : 'Double Elim'}
                       </div>
                     </div>
                     <span className="text-xs font-ui font-bold px-2 py-0.5 rounded-full"

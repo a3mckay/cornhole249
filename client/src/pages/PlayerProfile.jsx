@@ -10,7 +10,8 @@ import AchievementBadge from '../components/AchievementBadge';
 import GameCard from '../components/GameCard';
 import ShareButton from '../components/ShareButton';
 import { useLeaguePath, useLeague } from '../contexts/LeagueContext';
-import { sportFormats, formatLabel, getSport } from '../sports';
+import GameStatTiles from '../components/GameStatTiles';
+import { gameTypes, formatLabel, getSport, customGame } from '../sports';
 
 const CONDITION_COLORS = { 'Clear': '#F59E0B', 'Partly Cloudy': '#6B7280', 'Rain': '#3B82F6', 'Overcast': '#9CA3AF', 'Drizzle': '#60A5FA', 'Heavy Rain': '#1D4ED8', 'Thunderstorm': '#7C3AED' };
 
@@ -20,7 +21,7 @@ export default function PlayerProfile() {
   const lp = useLeaguePath();
   const { sport, slug, leagueName } = useLeague();
   // Partners-only sports have a single format, so the All/1v1/2v2 filter hides.
-  const formats = sportFormats(sport);
+  const formats = gameTypes(sport);
   const { user: currentUser, setUser, loading: authLoading } = useAuth();
   // ?edit=1 (from the account menu's "Edit profile") opens the editor on load.
   const [searchParams, setSearchParams] = useSearchParams();
@@ -446,6 +447,11 @@ export default function PlayerProfile() {
               ))}
             </div>
           </div>
+        )}
+
+        {/* Stored games: special results, extra stats and places */}
+        {customGame(sport) && player.game_stats && (
+          <GameStatTiles cfg={customGame(sport)} stats={player.game_stats} places={gameType === 'all' || gameType === 'ffa' ? player.places : []} />
         )}
 
         {/* Season breakdown */}

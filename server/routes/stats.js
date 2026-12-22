@@ -1,7 +1,8 @@
 const express = require('express');
 const router = express.Router();
 const { getDb, sql } = require('../db');
-const { DEFAULT_SPORT, getSport } = require('../lib/sports');
+const { DEFAULT_SPORT, getSport, leagueSport: resolveLeagueSport } = require('../lib/sports');
+const { sideScore } = require('../lib/sideScore');
 // Weather only means something for outdoor sports. Indoor leagues (pool,
 // euchre) may still hold weather saved on games logged before that rule
 // existed — never show it.
@@ -11,11 +12,12 @@ const isIndoorLeague = (req) => getSport(req.league?.sport || DEFAULT_SPORT).out
 const { eloExpr, eloJoin, applySportElo } = require('../lib/sportRatings');
 const { idList, usersById } = require('../lib/gameHydration');
 
-// SQL fragment restricting to a single game_type ('1v1' | '2v2'); empty for any
+// SQL fragment restricting to a single game_type ('1v1' | '2v2' | 'ffa'); empty for any
 // other value (e.g. 'all' or undefined) so all game types are included.
 function gameTypeCond(type) {
   if (type === '1v1') return sql`AND g.game_type = '1v1'`;
   if (type === '2v2') return sql`AND g.game_type = '2v2'`;
+  if (type === 'ffa') return sql`AND g.game_type = 'ffa'`;
   return sql``;
 }
 
@@ -274,6 +276,21 @@ router.get('/clutch', async (req, res) => {
   try {
     const db = getDb();
     const { season } = req.query;
+    const cfg = resolveLeagueSport(req.league);
+
+    // Stored games: "close" is part of the game's definition (3 points means
+    // little in a game to 121), and it's the winner against the runner-up.
+    // Whoever trailed further back wasn't in the close finish. MAX, because both
+    // partners in a doubles game carry the team's score.
+    const closeGames = cfg.custom ? sql`(
+        SELECT game_id FROM game_participants
+        GROUP BY game_id
+        HAVING MAX(CASE WHEN is_winner = 1 THEN score END) - MAX(CASE WHEN is_winner = 0 THEN score END) <= ${cfg.scoring.close}
+      ) close ON close.game_id = gp.game_id AND (gp.placement IS NULL OR gp.placement <= 2)` : sql`(
+        SELECT game_id FROM game_participants
+        GROUP BY game_id
+        HAVING ABS(MAX(CASE WHEN team=1 THEN score ELSE 0 END) - MAX(CASE WHEN team=2 THEN score ELSE 0 END)) <= 3
+      ) close ON close.game_id = gp.game_id`;
 
     const { rows } = await sql`
       SELECT
@@ -283,13 +300,7 @@ router.get('/clutch', async (req, res) => {
       JOIN games g ON gp.game_id = g.id AND g.league_id = ${req.leagueId}
         ${season ? sql`AND g.season = ${parseInt(season)}` : sql``}
       JOIN users u ON gp.user_id = u.id
-      JOIN (
-        SELECT game_id,
-          ABS(SUM(CASE WHEN team=1 THEN score ELSE 0 END) - SUM(CASE WHEN team=2 THEN score ELSE 0 END)) as margin
-        FROM game_participants
-        GROUP BY game_id
-        HAVING ABS(SUM(CASE WHEN team=1 THEN score ELSE 0 END) - SUM(CASE WHEN team=2 THEN score ELSE 0 END)) <= 3
-      ) close ON close.game_id = gp.game_id
+      JOIN ${closeGames}
       GROUP BY gp.user_id, u.display_name, u.nickname, u.avatar_url
       HAVING COUNT(*) >= 2
       ORDER BY SUM(gp.is_winner) * 1.0 / COUNT(*) DESC
@@ -337,8 +348,8 @@ router.get('/recap', async (req, res) => {
     let maxMargin = 0;
     for (const game of games) {
       const participants = partsByGame.get(game.id) || [];
-      const t1Score = participants.filter(p => p.team === 1).reduce((s, p) => s + p.score, 0);
-      const t2Score = participants.filter(p => p.team === 2).reduce((s, p) => s + p.score, 0);
+      const t1Score = sideScore(participants.filter((p) => p.team === 1));
+      const t2Score = sideScore(participants.filter((p) => p.team === 2));
       const margin = Math.abs(t1Score - t2Score);
       if (margin > maxMargin) {
         maxMargin = margin;

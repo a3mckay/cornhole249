@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { usersApi, matchesApi } from '../api';
 import { useLeague, useLeaguePath } from '../contexts/LeagueContext';
 import { capture } from '../lib/analytics';
-import { sportFormats } from '../sports';
+import { sportFormats, customGame, formatLabel as labelFor } from '../sports';
 
 // Start a match/series (ROADMAP WS-G): a best-of-# series between two FIXED
 // sides — first to a target number of game wins. Sport-agnostic.
@@ -103,6 +103,14 @@ export default function MatchNew() {
     </button>
   );
 
+  if (!formats.length) {
+    return (
+      <div className="card max-w-xl mx-auto text-center py-12 font-ui" style={{ color: 'var(--color-text-secondary)' }}>
+        A series needs two sides, and this league doesn't play a two-sided format.
+      </div>
+    );
+  }
+
   return (
     <div className="max-w-xl mx-auto">
       <button onClick={() => navigate(lp('games'))} className="text-sm font-ui hover:underline mb-1 block" style={{ color: 'var(--color-text-secondary)' }}>
@@ -116,8 +124,8 @@ export default function MatchNew() {
           <>
             <div className="text-sm font-ui font-bold mb-2 uppercase tracking-wide" style={{ color: 'var(--color-text-secondary)' }}>Format</div>
             <div className="flex gap-2 mb-5">
-              <Tile active={!doubles} onClick={() => setDoubles(false)}><div className="font-display text-lg">Singles</div><div className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>1 v 1</div></Tile>
-              <Tile active={doubles} onClick={() => setDoubles(true)}><div className="font-display text-lg">Doubles</div><div className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>2 v 2</div></Tile>
+              <Tile active={!doubles} onClick={() => setDoubles(false)}><div className="font-display text-lg">{customGame(sport) ? labelFor(sport, '1v1') : 'Singles'}</div><div className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>1 v 1</div></Tile>
+              <Tile active={doubles} onClick={() => setDoubles(true)}><div className="font-display text-lg">{customGame(sport) ? labelFor(sport, '2v2') : 'Doubles'}</div><div className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>2 v 2</div></Tile>
             </div>
           </>
         )}

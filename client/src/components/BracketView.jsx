@@ -93,9 +93,9 @@ function MatchCard({ match, onResult, isAdmin }) {
             </button>
           ) : (
             <div className="flex gap-1 items-center">
-              <input type="number" min="0" value={s1} onChange={(e) => setS1(e.target.value)} placeholder="T1" className="w-10 border rounded px-1 py-0.5 text-xs text-center" style={{ borderColor: 'var(--color-border)' }} />
+              <input type="number" min="0" value={s1} onChange={(e) => setS1(e.target.value)} placeholder="T1" className="w-12 border rounded px-1 py-0.5 text-xs text-center" style={{ borderColor: 'var(--color-border)' }} />
               <span className="text-xs opacity-50">-</span>
-              <input type="number" min="0" value={s2} onChange={(e) => setS2(e.target.value)} placeholder="T2" className="w-10 border rounded px-1 py-0.5 text-xs text-center" style={{ borderColor: 'var(--color-border)' }} />
+              <input type="number" min="0" value={s2} onChange={(e) => setS2(e.target.value)} placeholder="T2" className="w-12 border rounded px-1 py-0.5 text-xs text-center" style={{ borderColor: 'var(--color-border)' }} />
               <button onClick={handleSubmit} disabled={submitting || !s1 || !s2} className="text-xs btn btn-primary py-0.5 px-2 rounded-full">✓</button>
               <button onClick={() => setEditing(false)} className="text-xs text-red-400">✕</button>
             </div>

@@ -1,8 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import { standingsApi } from '../api';
 import TeamCard from '../components/TeamCard';
+import { useLeague } from '../contexts/LeagueContext';
+import { customGame, formatLabel } from '../sports';
 
 export default function Teams() {
+  const { sport } = useLeague();
+  // Stored games name their own pairs format (Cribbage: "Partners").
+  const pairs = customGame(sport) ? formatLabel(sport, '2v2') : '2v2';
   const [teams, setTeams] = useState([]);
   const [loading, setLoading] = useState(true);
 
@@ -26,12 +31,12 @@ export default function Teams() {
         Teams
       </h1>
       <p className="font-ui mb-6" style={{ color: 'var(--color-text-secondary)' }}>
-        All-time 2v2 partnerships sorted by wins.
+        {customGame(sport) ? `All-time ${pairs} records` : 'All-time 2v2 partnerships'} sorted by wins.
       </p>
 
       {teams.length === 0 ? (
         <div className="text-center py-16 font-ui" style={{ color: 'var(--color-text-secondary)' }}>
-          No 2v2 games recorded yet.
+          No {pairs} games recorded yet.
         </div>
       ) : (
         <div className="grid sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">

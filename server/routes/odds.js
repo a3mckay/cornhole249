@@ -1,5 +1,6 @@
 const express = require('express');
 const router = express.Router();
+const { leagueSport, hasFormat } = require('../lib/sports');
 const { calculateOdds, calculateCutthroatOdds } = require('../lib/odds');
 
 // POST /api/odds
@@ -18,6 +19,12 @@ router.post('/', async (req, res) => {
     if (type === 'cutthroat') {
       const result = await calculateCutthroatOdds([...team1, ...team2], req.league?.sport);
       return res.json(result);
+    }
+
+    // Stored games: odds are for two sides the league actually plays.
+    const cfg = leagueSport(req.league);
+    if (cfg.custom && !hasFormat(cfg, team1.length === 1 && team2.length === 1 ? '1v1' : '2v2')) {
+      return res.status(400).json({ error: `This league doesn't play that ${cfg.displayName} format` });
     }
 
     const result = await calculateOdds(team1, team2, req.league?.sport);

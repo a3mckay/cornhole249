@@ -6,14 +6,18 @@
  * `client/src/sports.js` (light theming reads `accent`); keep the two in sync.
  *
  * Design rules:
- *  - This module has NO internal deps (elo.js imports sports.js, never the
- *    reverse) — avoids a require cycle.
- *  - Adding a sport = one entry here + (when that sport is built) a
- *    game-extension migration. Cornhole is the only behaviorally-live sport in
- *    Phase 1; pool's entry is staged for Phase 2 wiring.
+ *  - This module only depends on gameDefs.js, which is pure (elo.js imports
+ *    sports.js, never the reverse) — avoids a require cycle.
+ *  - Cornhole, Pool and Euchre are hand-built entries here. Every other game is
+ *    a definition in the `sports` table, loaded into STORED by
+ *    lib/storedGames.js at startup and turned into the same shape.
+ *  - A stored game's formats and limits depend on the LEAGUE's settings. When
+ *    you have a league row, use leagueSport(league), not getSport(league.sport).
  *
- * See MULTISPORT_MERGE_PLAN.md §2.2.
+ * See MULTISPORT_MERGE_PLAN.md §2.2 and GAME_CREATOR_PLAN.md §2.
  */
+
+const { resolveDefinition, marginMultiplier } = require('./gameDefs');
 
 // --- Margin multipliers (pure functions, shared by registry entries) ---------
 
@@ -134,56 +138,157 @@ const SPORTS = {
 
 const DEFAULT_SPORT = 'cornhole';
 
-/** Resolve a sport entry by key, falling back to cornhole for unknown/missing. */
-function getSport(key) {
-  return SPORTS[key] || SPORTS[DEFAULT_SPORT];
+// A key nothing knows about: a stored game that failed to load, or bad data.
+// It used to fall back to Cornhole, which would have shown and scored somebody's
+// league as the wrong game. This plays nothing and says nothing misleading.
+const UNKNOWN_SPORT = {
+  key: 'unknown',
+  displayName: 'Game',
+  emoji: '🎲',
+  accent: { primary: '#4A3728', secondary: '#D48B2D' },
+  outdoor: false,
+  scoreModel: 'points',
+  formats: [],
+  gameTypes: [],
+  formatLabels: { players: 'Players' },
+  scoringRules: false,
+  raceToTarget: false,
+  variants: null,
+  unknown: true,
+  marginFn: () => 1,
+};
+
+// --- Stored games ------------------------------------------------------------
+
+const STORED = new Map(); // key -> { def, version, status }
+const resolvedCache = new Map(); // "key|version|settings" -> config
+
+/** Replace every stored game (called by lib/storedGames.js). */
+function setStoredSports(rows) {
+  STORED.clear();
+  resolvedCache.clear();
+  for (const r of rows) STORED.set(r.key, { def: r.def, version: r.version, status: r.status });
+}
+
+const isBuiltIn = (key) => Object.prototype.hasOwnProperty.call(SPORTS, key);
+const isStoredSport = (key) => !isBuiltIn(key) && STORED.has(key);
+const storedDefinition = (key) => (isStoredSport(key) ? STORED.get(key).def : null);
+
+/** JSONB arrives as an object from Postgres and as text from SQLite. */
+function parseSettings(raw) {
+  if (!raw) return null;
+  if (typeof raw === 'object') return raw;
+  try { return JSON.parse(raw) || null; } catch (_) { return null; }
+}
+
+function storedConfig(key, rawSettings) {
+  const { def, version, status } = STORED.get(key);
+  const settings = parseSettings(rawSettings);
+  const cacheKey = `${key}|${version}|${JSON.stringify(settings)}`;
+  let cfg = resolvedCache.get(cacheKey);
+  if (!cfg) {
+    cfg = {
+      ...resolveDefinition(def, settings, version),
+      status,
+      // Scaled per game, and by the settings THIS game was played under: a
+      // 61-point game has a smaller "blowout" than a 121-point one.
+      marginFn(winnerRow, loserRow, game) {
+        const played = game?.sport_settings_json ? storedConfig(key, game.sport_settings_json) : cfg;
+        return marginMultiplier(played.scoring, winnerRow?.score, loserRow?.score);
+      },
+    };
+    resolvedCache.set(cacheKey, cfg);
+  }
+  return cfg;
 }
 
 /**
- * Is `key` a sport that is actually built and wired into the registry?
- *
- * Note: the leagues.sport CHECK constraint (migration 019) lists *planned*
- * sports too (pingpong, crokinole, …), but those have no game support yet.
- * League creation must validate against what's LIVE — i.e. the registry keys —
- * so a user can't self-serve a league for a sport that can't record a game.
- * Object.keys(SPORTS) is always a subset of the CHECK list, so a valid value
- * here always passes the DB constraint.
+ * Resolve a sport by key. Missing key → cornhole (rows from before leagues had
+ * a sport); a key nothing knows → UNKNOWN_SPORT. Passing a config returns it,
+ * so the format helpers below take either.
  */
+function getSport(key) {
+  if (key && typeof key === 'object') return key;
+  if (!key) return SPORTS[DEFAULT_SPORT];
+  if (isBuiltIn(key)) return SPORTS[key];
+  if (STORED.has(key)) return storedConfig(key, null);
+  return UNKNOWN_SPORT;
+}
+
+/** The sport as THIS league plays it (its formats, game length, …). */
+function leagueSport(league) {
+  const key = league?.sport || DEFAULT_SPORT;
+  return isStoredSport(key) ? storedConfig(key, league.sport_settings_json) : getSport(key);
+}
+
+/** A stored game's rules as they were when this game was logged. */
+function sportForGame(key, game) {
+  return isStoredSport(key) ? storedConfig(key, game?.sport_settings_json) : getSport(key);
+}
+
+/** Can anyone start a league of this sport? */
 function isLiveSport(key) {
-  return Object.prototype.hasOwnProperty.call(SPORTS, key);
+  return isBuiltIn(key) || STORED.get(key)?.status === 'public';
+}
+
+/** Stored games anyone can pick, as plain configs, by name. */
+function publicStoredSports() {
+  return [...STORED.keys()]
+    .filter((k) => !isBuiltIn(k) && STORED.get(k).status === 'public')
+    .map((k) => storedConfig(k, null))
+    .sort((a, b) => a.displayName.localeCompare(b.displayName));
 }
 
 /** Team formats a sport plays (e.g. ['1v1','2v2'], or ['2v2'] for partners-only). */
-function sportFormats(key) {
-  return getSport(key).formats || ['1v1', '2v2'];
+function sportFormats(sport) {
+  return getSport(sport).formats || ['1v1', '2v2'];
 }
 
-/** Does `key` play `format` ('1v1' | '2v2')? */
-function hasFormat(key, format) {
-  return sportFormats(key).includes(format);
+/** Does this sport play `format` ('1v1' | '2v2')? */
+function hasFormat(sport, format) {
+  return sportFormats(sport).includes(format);
 }
 
-/** Display label for a format/view ('1v1' | '2v2' | 'players') in this sport. */
-function formatLabel(key, format) {
-  const labels = getSport(key).formatLabels || {};
+/** Display label for a format/view ('1v1' | '2v2' | 'ffa' | 'players') in this sport. */
+function formatLabel(sport, format) {
+  const labels = getSport(sport).formatLabels || {};
   return labels[format] || format;
 }
 
 /** Every game_type the games POST accepts for this sport. */
-function allowedGameTypes(key) {
-  const s = getSport(key);
+function allowedGameTypes(sport) {
+  const s = getSport(sport);
   return s.gameTypes || s.formats || ['1v1', '2v2'];
+}
+
+/**
+ * Which games make up a league's headline table (Home, previews, share cards):
+ * singles where the sport has them, otherwise every game. Stored games always
+ * use every game, since a three-player night shouldn't vanish from the table.
+ */
+function headlineView(sport) {
+  const s = getSport(sport);
+  if (s.custom) return s.gameTypes.length === 1 && s.gameTypes[0] === '1v1' ? '1v1' : 'players';
+  return hasFormat(s, '1v1') ? '1v1' : 'players';
 }
 
 module.exports = {
   SPORTS,
   DEFAULT_SPORT,
+  UNKNOWN_SPORT,
+  setStoredSports,
+  isStoredSport,
+  storedDefinition,
+  publicStoredSports,
   getSport,
+  leagueSport,
+  sportForGame,
   isLiveSport,
   sportFormats,
   hasFormat,
   formatLabel,
   allowedGameTypes,
+  headlineView,
   pointMarginMultiplier,
   ballsRemainingMultiplier,
 };

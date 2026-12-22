@@ -121,19 +121,21 @@ async function resolveMeta(url, db) {
     const gSport = gl[0]?.sport || sportKey;
 
     const { rows: participants } = await sql`
-      SELECT gp.team, gp.score, gp.is_winner, u.display_name
+      SELECT gp.team, gp.score, gp.is_winner, gp.placement, u.display_name
       FROM game_participants gp JOIN users u ON gp.user_id = u.id
       WHERE gp.game_id = ${id} ORDER BY gp.team, gp.id
     `.execute(db);
     const t1 = participants.filter((p) => p.team === 1);
     const t2 = participants.filter((p) => p.team === 2);
     if (!t1.length || !t2.length) return null;
+    // Free-for-all: everyone's score, best finish first.
+    if (game.game_type === 'ffa') t2.sort((a, b) => a.placement - b.placement);
     const winners = t1[0].is_winner ? t1 : t2;
     const losers = t1[0].is_winner ? t2 : t1;
     const wNames = winners.map((p) => p.display_name).join(' & ');
     const lNames = losers.map((p) => p.display_name).join(' & ');
     const wScore = winners[0].score;
-    const lScore = losers[0].score;
+    const lScore = game.game_type === 'ffa' ? losers.map((p) => p.score).join('-') : losers[0].score;
     return {
       title: `${wNames} beat ${lNames} ${wScore}-${lScore} — ${gName}`,
       description: `${getSport(gSport).displayName} · ${formatLabel(gSport, game.game_type)} game${game.venue_name ? ` at ${game.venue_name}` : ''} · ${gName}`,

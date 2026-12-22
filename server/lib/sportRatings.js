@@ -8,8 +8,9 @@
  */
 
 const { sql } = require('../db');
-const { DEFAULT_SPORT } = require('./sports');
+const { DEFAULT_SPORT, isStoredSport } = require('./sports');
 const { recalculateAllElosBySport } = require('./elo');
+const { idList } = require('./gameHydration');
 
 /**
  * Upsert a single (user, sport) rating. Uses ON CONFLICT, which is supported by
@@ -64,8 +65,12 @@ async function getSportRating(db, userId, sport) {
 // for cornhole, emit the exact original `u.elo_rating` snippets so cornhole
 // queries are byte-identical (no join, no COALESCE, same GROUP BY). Each query
 // must alias the users table `u` and (when non-cornhole) the ratings table `usr`.
-const eloExpr = (leagueSport) =>
-  leagueSport === DEFAULT_SPORT ? sql`u.elo_rating` : sql`COALESCE(usr.rating, u.elo_rating)`;
+// Stored games fall back to the 1000 starting rating: a new Cribbage player
+// shouldn't open on their Cornhole number.
+const eloExpr = (leagueSport) => {
+  if (leagueSport === DEFAULT_SPORT) return sql`u.elo_rating`;
+  return isStoredSport(leagueSport) ? sql`COALESCE(usr.rating, 1000)` : sql`COALESCE(usr.rating, u.elo_rating)`;
+};
 const eloJoin = (leagueSport) =>
   leagueSport === DEFAULT_SPORT
     ? sql``
@@ -86,7 +91,17 @@ async function applySportElo(db, req, users) {
     if (!u) continue;
     const r = await getSportRating(db, u.id, leagueSport);
     if (r != null) u.elo_rating = r;
+    else if (isStoredSport(leagueSport)) u.elo_rating = 1000;
   }
+}
+
+/**
+ * Full rebuilds count every game in the hand-built sports, including ones still
+ * waiting for approval (long-standing behaviour). Stored games count official
+ * results only, the same as when a game is logged.
+ */
+function countsForRating(sport, game) {
+  return !isStoredSport(sport) || game.status === 'official' || game.status == null;
 }
 
 /**
@@ -98,12 +113,13 @@ async function applySportElo(db, req, users) {
  * their last rating (the recalc only writes players who appear in a game).
  */
 async function recomputeAllSportRatings(db) {
-  const { rows: games } = await sql`SELECT * FROM games ORDER BY played_at ASC`.execute(db);
-  if (!games.length) return { players: 0, sports: 0 };
+  const { rows: allGames } = await sql`SELECT * FROM games ORDER BY played_at ASC`.execute(db);
+  if (!allGames.length) return { players: 0, sports: 0 };
   const { rows: participants } = await sql`SELECT * FROM game_participants`.execute(db);
   const { rows: leagueRows } = await sql`SELECT id, sport FROM leagues`.execute(db);
   const sportByLeague = new Map(leagueRows.map((l) => [l.id, l.sport]));
   const resolveSport = (game) => sportByLeague.get(game.league_id) || DEFAULT_SPORT;
+  const games = allGames.filter((g) => countsForRating(resolveSport(g), g));
   const bySport = recalculateAllElosBySport(games, participants, resolveSport);
   await persistSportRatings(db, bySport);
   return {
@@ -112,7 +128,61 @@ async function recomputeAllSportRatings(db) {
   };
 }
 
+/**
+ * Replay every official result and save the ratings. Run after a game is logged,
+ * approved, edited or deleted. Returns `{ sport: { userId: rating } }`.
+ */
+async function replayOfficialGames(db) {
+  const { rows: games } = await sql`SELECT * FROM games WHERE status = 'official' OR status IS NULL ORDER BY played_at ASC`.execute(db);
+  const officialIds = new Set(games.map((g) => g.id));
+  const { rows: allParticipants } = await sql`SELECT * FROM game_participants`.execute(db);
+  const participants = allParticipants.filter((p) => officialIds.has(p.game_id));
+
+  // Resolve each game's sport from its league so the per-sport ELO marginFn is
+  // used (pool reads balls_remaining; cornhole reads point margin). Default to
+  // cornhole for any game whose league sport can't be resolved — keeps existing
+  // cornhole ratings byte-identical.
+  const { rows: leagueRows } = await sql`SELECT id, sport FROM leagues`.execute(db);
+  const sportByLeague = new Map(leagueRows.map((l) => [l.id, l.sport]));
+  const resolveSport = (game) => sportByLeague.get(game.league_id) || DEFAULT_SPORT;
+
+  // Per-sport ratings (WS-E): each sport's history replays in isolation so a
+  // pool result never moves a cornhole rating. persistSportRatings writes the
+  // table and mirrors cornhole into users.elo_rating.
+  const bySport = recalculateAllElosBySport(games, participants, resolveSport);
+  await persistSportRatings(db, bySport);
+  return bySport;
+}
+
+/**
+ * Delete games and take their results off the ratings. The replay only writes
+ * players who still have a game, so anyone whose last game in a sport was
+ * deleted is put back to unrated here. Returns how many games were deleted.
+ */
+async function deleteGames(db, gameIds) {
+  if (!gameIds.length) return 0;
+  const ids = idList(gameIds);
+  const { rows: played } = await sql`
+    SELECT DISTINCT gp.user_id, l.sport
+    FROM game_participants gp
+    JOIN games g ON g.id = gp.game_id
+    LEFT JOIN leagues l ON l.id = g.league_id
+    WHERE g.id IN (${ids})
+  `.execute(db);
+  const { rows: deleted } = await sql`DELETE FROM games WHERE id IN (${ids}) RETURNING id`.execute(db);
+
+  const bySport = await replayOfficialGames(db);
+  for (const { user_id, sport: leagueSport } of played) {
+    const sport = leagueSport || DEFAULT_SPORT;
+    if (bySport[sport]?.[user_id] != null) continue;
+    await sql`DELETE FROM user_sport_ratings WHERE user_id = ${user_id} AND sport = ${sport}`.execute(db);
+    if (sport === DEFAULT_SPORT) await sql`UPDATE users SET elo_rating = 1000 WHERE id = ${user_id}`.execute(db);
+  }
+  return deleted.length;
+}
+
 module.exports = {
   upsertSportRating, persistSportRatings, getSportRating, recomputeAllSportRatings,
+  replayOfficialGames, deleteGames,
   eloExpr, eloJoin, eloGroup, applySportElo,
 };

@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const { getDb, sql } = require('../db');
 const { requireAdmin } = require('../middleware/auth');
+const { deleteGames } = require('../lib/sportRatings');
 const { isEmailConfigured, sendTestEmail } = require('../lib/email');
 
 // GET /api/admin/email-status — is outbound email configured?
@@ -282,13 +283,14 @@ router.delete('/games', requireAdmin, async (req, res) => {
     const { from, to } = req.body;
     if (!from || !to) return res.status(400).json({ error: 'from and to dates required' });
 
-    const result = await db
-      .deleteFrom('games')
+    const games = await db
+      .selectFrom('games')
+      .select('id')
       .where('played_at', '>=', from)
       .where('played_at', '<=', to)
-      .executeTakeFirst();
+      .execute();
 
-    res.json({ deleted: Number(result?.numAffectedRows ?? 0) });
+    res.json({ deleted: await deleteGames(db, games.map((g) => g.id)) });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }

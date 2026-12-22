@@ -3,9 +3,10 @@ const router = express.Router();
 const { getDb, sql } = require('../db');
 const { requireAuth, requireAdmin } = require('../middleware/auth');
 const { evaluateAchievements } = require('../lib/achievements');
-const { recalculateAllElosBySport } = require('../lib/elo');
-const { persistSportRatings } = require('../lib/sportRatings');
-const { DEFAULT_SPORT, getSport, allowedGameTypes } = require('../lib/sports');
+const { replayOfficialGames, deleteGames } = require('../lib/sportRatings');
+const { DEFAULT_SPORT, getSport, allowedGameTypes, leagueSport: resolveLeagueSport, sportForGame, storedDefinition } = require('../lib/sports');
+const { scoreGame, scoringSettings } = require('../lib/gameDefs');
+const { writeGameStats, attachGameStats } = require('../lib/storedGames');
 const { gameFitsMatch, parseIds } = require('../lib/matches');
 const { validateEuchreResult, toCount } = require('../lib/euchre');
 const { recomputeMatch } = require('../lib/matchSync');
@@ -20,6 +21,40 @@ function utcToLocalDate(isoStr) {
   if (isNaN(d.getTime())) return null;
   return d.toLocaleDateString('en-CA', { timeZone: LEAGUE_TZ });
 }
+
+// ── Stored games (Cribbage and anything made with the game creator) ──────────
+
+/** The request's players as scoreGame() wants them. Free-for-all sends `players`. */
+function storedPlayers({ game_type, players, team1, team2 }) {
+  const clean = (p, team) => ({
+    user_id: Number(p?.user_id),
+    team,
+    // Number('') and Number(null) are 0, so an empty box must not count as a score.
+    score: p?.score === '' || p?.score == null ? undefined : Number(p.score),
+    stats: p?.stats || {},
+  });
+  if (game_type === 'ffa') return Array.isArray(players) ? players.map((p) => clean(p)) : [];
+  if (!Array.isArray(team1) || !Array.isArray(team2)) return [];
+  return [...team1.map((p) => clean(p, 1)), ...team2.map((p) => clean(p, 2))];
+}
+
+/** Keep both submitters' ticks: one of them remembering the 29 is enough. */
+function mergeStats(mine, theirs, cfg) {
+  const own = new Set(cfg.stats.map((s) => s.key));
+  const out = mine.map((s) => ({ ...s }));
+  for (const t of theirs) {
+    if (!own.has(t.stat_key)) continue;
+    // Sides can be entered the other way round, so use the side in my rows.
+    const { my_team: team, ...theirRow } = t;
+    const same = out.find((s) => s.stat_key === t.stat_key && s.user_id === t.user_id && s.team === team);
+    if (same) same.value = Math.max(same.value, t.value);
+    else out.push({ ...theirRow, team });
+  }
+  return out;
+}
+
+/** The two sides of an approval: teams, or simply different people in a free-for-all. */
+const sameSide = (game, a, b) => (game.game_type === 'ffa' ? a.user_id === b.user_id : a.team === b.team);
 
 // GET /api/games
 router.get('/', async (req, res) => {
@@ -87,6 +122,7 @@ router.get('/', async (req, res) => {
 
       game.latest_comment = commentByGame.get(game.id) || null;
     }
+    await attachGameStats(db, games);
 
     res.json({ games, total, page: parseInt(page), limit: parseInt(limit) });
   } catch (e) {
@@ -126,13 +162,13 @@ router.get('/pending', requireAuth, async (req, res) => {
 
     const partsByGame = await participantsByGame(db, games.map((g) => g.id));
     for (const game of games) game.participants = partsByGame.get(game.id) || [];
+    await attachGameStats(db, games);
 
     for (const game of games) {
       const submittedByMe = game.submitted_by_user_id === userId;
-      const isParticipant = game.participants.some((p) => p.user_id === userId);
-      const myTeam = game.participants.find((p) => p.user_id === userId)?.team;
-      const submitterTeam = game.participants.find((p) => p.user_id === game.submitted_by_user_id)?.team;
-      game.can_approve = !submittedByMe && isParticipant && myTeam !== submitterTeam && game.status === 'pending_approval';
+      const me = game.participants.find((p) => p.user_id === userId);
+      const submitter = game.participants.find((p) => p.user_id === game.submitted_by_user_id);
+      game.can_approve = !submittedByMe && !!me && !(submitter && sameSide(game, me, submitter)) && game.status === 'pending_approval';
       game.submitted_by_me = submittedByMe;
     }
 
@@ -168,6 +204,15 @@ router.get('/submissions', requireAuth, async (req, res) => {
         sub.team2_players = [];
       }
       sub.submitted_by_me = sub.submitter_user_id === req.session.userId;
+      // A free-for-all has a score per player, which team1/team2 can't show.
+      if (sub.game_type === 'ffa') {
+        try {
+          sub.results = JSON.parse(sub.extras_json).rows.map((r) => ({
+            ...[...sub.team1_players, ...sub.team2_players].find((p) => p.id === r.user_id),
+            score: r.score, placement: r.placement,
+          }));
+        } catch (_) { sub.results = []; }
+      }
     }
 
     res.json(subs);
@@ -196,6 +241,11 @@ router.get('/:id', async (req, res) => {
       ORDER BY gp.team, gp.id
     `.execute(db);
     game.participants = parts;
+    await attachGameStats(db, [game]);
+    // Stored games: the settings this one was played under (game length can
+    // change later), so the edit form checks scores the way the server will.
+    const { rows: leagueRows } = await sql`SELECT sport FROM leagues WHERE id = ${game.league_id}`.execute(db);
+    if (storedDefinition(leagueRows[0]?.sport)) game.sport_config = sportForGame(leagueRows[0].sport, game);
 
     const { rows: comments } = await sql`
       SELECT c.*, u.display_name, u.nickname, u.avatar_url
@@ -231,8 +281,9 @@ router.get('/:id', async (req, res) => {
 router.post('/', requireAuth, async (req, res) => {
   try {
     const db = getDb();
+    const { game_type, played_at, season, venue_id } = req.body;
+    let { team1, team2 } = req.body;
     const {
-      game_type, played_at, season, venue_id, team1, team2,
       // Pool variant fields (ignored for cornhole leagues).
       game_variant = null,
       eight_ball_end_condition = null,
@@ -244,8 +295,12 @@ router.post('/', requireAuth, async (req, res) => {
     // Resolve the league's sport up-front. Pool leagues unlock the 'cutthroat'
     // game_type and variant fields; cornhole leagues keep the original
     // 1v1/2v2-only behavior with no variant data.
-    const { rows: sportRows } = await sql`SELECT sport FROM leagues WHERE id = ${req.leagueId}`.execute(db);
+    const { rows: sportRows } = await sql`SELECT sport, sport_settings_json FROM leagues WHERE id = ${req.leagueId}`.execute(db);
     const leagueSport = sportRows[0]?.sport || DEFAULT_SPORT;
+    const sportCfg = resolveLeagueSport(sportRows[0]);
+    if (sportCfg.unknown || sportCfg.status === 'blocked' || sportCfg.status === 'held') {
+      return res.status(403).json({ error: "New games can't be logged for this game type right now" });
+    }
     const isPool = leagueSport === 'pool';
     const isEuchre = leagueSport === 'euchre';
     // Indoor sports (pool, …) skip weather entirely. Treat an undefined flag as
@@ -254,9 +309,19 @@ router.post('/', requireAuth, async (req, res) => {
 
     // Allowed game types come from the sport registry (pool adds 'cutthroat';
     // a partners-only sport lists just '2v2').
-    const allowedTypes = allowedGameTypes(leagueSport);
+    const allowedTypes = allowedGameTypes(sportCfg);
     if (!game_type || !allowedTypes.includes(game_type)) {
       return res.status(400).json({ error: 'Invalid game_type' });
+    }
+
+    // Stored games: the definition decides what a valid result is, who won, the
+    // places and any special results. From here on team1/team2 are its rows.
+    let stored = null;
+    if (sportCfg.custom) {
+      stored = scoreGame(sportCfg, { game_type, players: storedPlayers(req.body) });
+      if (stored.error) return res.status(400).json({ error: stored.error });
+      team1 = stored.rows.filter((r) => r.team === 1);
+      team2 = stored.rows.filter((r) => r.team === 2);
     }
     const sportVariants = getSport(leagueSport).variants; // null = single-variant sport
     if (sportVariants && game_variant && !sportVariants.includes(game_variant)) {
@@ -319,6 +384,9 @@ router.post('/', requireAuth, async (req, res) => {
       if (team1.length !== 1 || team2.length !== 2) {
         return res.status(400).json({ error: 'Cutthroat requires exactly 1 winner (team1) and 2 losers (team2)' });
       }
+    } else if (stored) {
+      t1Score = team1[0].score;
+      t2Score = team2[0].score; // free-for-all: the runner-up
     } else {
       t1Score = team1[0]?.score ?? 0;
       t2Score = team2[0]?.score ?? 0;
@@ -388,6 +456,24 @@ router.post('/', requireAuth, async (req, res) => {
     }
     const placementFor = (userId) => placementByUser.get(userId) ?? null;
 
+    // Which definition and settings a stored game was played under.
+    const storedColumns = stored
+      ? { sport_version: sportCfg.version, sport_settings_json: JSON.stringify(scoringSettings(storedDefinition(leagueSport), sportCfg.settings)) }
+      : {};
+    const insertParticipants = async (gameId) => {
+      if (stored) {
+        await db.insertInto('game_participants').values(stored.rows.map((r) => ({ game_id: gameId, ...r }))).execute();
+        await writeGameStats(db, gameId, stored.stats);
+        return;
+      }
+      for (const p of team1) {
+        await db.insertInto('game_participants').values({ game_id: gameId, user_id: p.user_id, team: 1, score: isCutthroat ? 1 : (p.score || 0), is_winner: isTeam1Winner ? 1 : 0, balls_remaining: isTeam1Winner ? null : loserBalls, placement: placementFor(p.user_id), ...euchreRow('t1') }).execute();
+      }
+      for (const p of team2) {
+        await db.insertInto('game_participants').values({ game_id: gameId, user_id: p.user_id, team: 2, score: isCutthroat ? 0 : (p.score || 0), is_winner: isTeam1Winner ? 0 : 1, balls_remaining: isTeam1Winner ? loserBalls : null, placement: placementFor(p.user_id), ...euchreRow('t2') }).execute();
+      }
+    };
+
     // ── Fetch league settings (rules + policies) ─────────────────────────────
     const { rows: leagueRows } = await sql`
       SELECT rules, custom_rules_json, score_submit_policy, score_submit_allowed_ids, score_verify_mode
@@ -449,6 +535,7 @@ router.post('/', requireAuth, async (req, res) => {
           team1_score: t1Score,
           team2_score: t2Score,
           ...(isEuchre ? { extras_json: JSON.stringify({ team1: euchreCounts.t1, team2: euchreCounts.t2 }) } : {}),
+          ...(stored ? { extras_json: JSON.stringify({ rows: stored.rows, stats: stored.stats }) } : {}),
         })
         .returningAll()
         .executeTakeFirstOrThrow();
@@ -466,31 +553,76 @@ router.post('/', requireAuth, async (req, res) => {
       const newT1 = normalizeIds(t1Ids);
       const newT2 = normalizeIds(t2Ids);
 
-      let match = null;
-      for (const sub of existing) {
-        const subT1 = normalizeIds(JSON.parse(sub.team1_player_ids || '[]'));
-        const subT2 = normalizeIds(JSON.parse(sub.team2_player_ids || '[]'));
-        if (subT1 === newT1 && subT2 === newT2) {
-          match = { sub, flipped: false };
-          break;
-        }
-        if (subT1 === newT2 && subT2 === newT1) {
-          match = { sub, flipped: true };
-          break;
-        }
-      }
+      // Only the other side can confirm a game: never the person who entered it,
+      // nor their partner. `mySide` maps each player to their side in THIS entry.
+      // With every player for themselves, anybody else will do.
+      const fromOtherSide = (sub, mySide) => {
+        if (sub.submitter_user_id === req.session.userId) return false;
+        if (game_type === 'cutthroat' || game_type === 'ffa') return true;
+        const me = mySide.get(req.session.userId);
+        const them = mySide.get(sub.submitter_user_id);
+        return !(me && them && me === them);
+      };
+      // An entry that agrees wins over one that doesn't: the same players often
+      // log several games in one night.
+      const best = (candidates) => candidates.find((c) => c.agrees) || candidates[0] || null;
 
+      // Stored games compare every player's score, so sides (or who won a
+      // free-for-all) can be entered in any order.
+      const storedMatch = () => {
+        const everyone = normalizeIds([...t1Ids, ...t2Ids]);
+        const mine = new Map(stored.rows.map((r) => [r.user_id, r]));
+        const mySide = new Map(stored.rows.map((r) => [r.user_id, r.team]));
+        const candidates = [];
+        for (const sub of existing) {
+          if (sub.game_type !== game_type || !fromOtherSide(sub, mySide)) continue;
+          let theirs;
+          try { theirs = JSON.parse(sub.extras_json); } catch (_) { continue; }
+          if (!theirs?.rows || normalizeIds(theirs.rows.map((r) => r.user_id)) !== everyone) continue;
+          // Partners must be the same pairs, whichever side they're on.
+          const pairKey = (rows) => [1, 2].map((t) => normalizeIds(rows.filter((r) => r.team === t).map((r) => r.user_id))).sort().join('|');
+          if (game_type === '2v2' && pairKey(theirs.rows) !== pairKey(stored.rows)) continue;
+          const agrees = theirs.rows.every((r) => mine.get(r.user_id).score === r.score);
+          candidates.push({ sub, theirs, agrees });
+        }
+        return best(candidates);
+      };
+
+      const builtInMatch = () => {
+        const mySide = new Map([...t1Ids.map((id) => [id, 1]), ...t2Ids.map((id) => [id, 2])]);
+        const candidates = [];
+        for (const sub of existing) {
+          if (!fromOtherSide(sub, mySide)) continue;
+          const subT1 = normalizeIds(JSON.parse(sub.team1_player_ids || '[]'));
+          const subT2 = normalizeIds(JSON.parse(sub.team2_player_ids || '[]'));
+          const flipped = subT1 === newT2 && subT2 === newT1;
+          if (!flipped && !(subT1 === newT1 && subT2 === newT2)) continue;
+          const agrees = flipped
+            ? (t1Score === sub.team2_score && t2Score === sub.team1_score)
+            : (t1Score === sub.team1_score && t2Score === sub.team2_score);
+          candidates.push({ sub, flipped, agrees });
+        }
+        return best(candidates);
+      };
+
+      const match = stored ? storedMatch() : builtInMatch();
       if (!match) {
         return res.status(202).json({ pending: true, submission_id: newSub.id, message: 'Submission recorded. Waiting for the other team to submit.' });
       }
 
       // Check if scores agree
-      const { sub, flipped } = match;
-      const scoresMatch = flipped
-        ? (t1Score === sub.team2_score && t2Score === sub.team1_score)
-        : (t1Score === sub.team1_score && t2Score === sub.team2_score);
+      const { sub, flipped, agrees: scoresMatch } = match;
 
       const gameStatus = scoresMatch ? 'official' : 'disputed';
+      if (stored && scoresMatch) {
+        const teamOf = new Map(stored.rows.map((r) => [r.user_id, r.team]));
+        const theirTeamToMine = new Map(match.theirs.rows.map((r) => [r.team, teamOf.get(r.user_id)]));
+        stored.stats = mergeStats(
+          stored.stats,
+          match.theirs.stats.map((s) => ({ ...s, my_team: s.user_id != null ? teamOf.get(s.user_id) : theirTeamToMine.get(s.team) })),
+          sportCfg,
+        );
+      }
 
       // Euchre: if this (second) submission left the loner/euchre counts empty
       // but the first team entered them, keep the first team's counts (in this
@@ -525,23 +657,19 @@ router.post('/', requireAuth, async (req, res) => {
           league_id: req.leagueId,
           status: gameStatus,
           match_id: matchId,
+          ...storedColumns,
         })
         .returning(['id'])
         .executeTakeFirstOrThrow();
 
       const gameId = newGame.id;
-      for (const p of team1) {
-        await db.insertInto('game_participants').values({ game_id: gameId, user_id: p.user_id, team: 1, score: isCutthroat ? 1 : (p.score || 0), is_winner: isTeam1Winner ? 1 : 0, balls_remaining: isTeam1Winner ? null : loserBalls, placement: placementFor(p.user_id), ...euchreRow('t1') }).execute();
-      }
-      for (const p of team2) {
-        await db.insertInto('game_participants').values({ game_id: gameId, user_id: p.user_id, team: 2, score: isCutthroat ? 0 : (p.score || 0), is_winner: isTeam1Winner ? 0 : 1, balls_remaining: isTeam1Winner ? loserBalls : null, placement: placementFor(p.user_id), ...euchreRow('t2') }).execute();
-      }
+      await insertParticipants(gameId);
 
       // Remove both matched submissions
       await db.deleteFrom('pending_game_submissions').where('id', 'in', [newSub.id, sub.id]).execute();
 
       if (gameStatus === 'official') {
-        await updateElosAfterGame(gameId, db);
+        await replayOfficialGames(db);
         evaluateAchievements(gameId).catch((e) => console.warn('[Achievements]', e.message));
       }
       if (matchId) await recomputeMatch(db, matchId);
@@ -575,21 +703,17 @@ router.post('/', requireAuth, async (req, res) => {
         league_id: req.leagueId,
         status: gameStatus,
         match_id: matchId,
+        ...storedColumns,
       })
       .returning(['id'])
       .executeTakeFirstOrThrow();
 
     const gameId = newGame.id;
 
-    for (const p of team1) {
-      await db.insertInto('game_participants').values({ game_id: gameId, user_id: p.user_id, team: 1, score: isCutthroat ? 1 : (p.score || 0), is_winner: isTeam1Winner ? 1 : 0, balls_remaining: isTeam1Winner ? null : loserBalls, placement: placementFor(p.user_id), ...euchreRow('t1') }).execute();
-    }
-    for (const p of team2) {
-      await db.insertInto('game_participants').values({ game_id: gameId, user_id: p.user_id, team: 2, score: isCutthroat ? 0 : (p.score || 0), is_winner: isTeam1Winner ? 0 : 1, balls_remaining: isTeam1Winner ? loserBalls : null, placement: placementFor(p.user_id), ...euchreRow('t2') }).execute();
-    }
+    await insertParticipants(gameId);
 
     if (gameStatus === 'official') {
-      await updateElosAfterGame(gameId, db);
+      await replayOfficialGames(db);
       evaluateAchievements(gameId).catch((e) => console.warn('[Achievements]', e.message));
     }
     // Update the parent match's running score / completion (WS-G).
@@ -627,12 +751,12 @@ router.post('/:id/approve', requireAuth, async (req, res) => {
     if (!myPart) return res.status(403).json({ error: 'You are not a participant in this game' });
 
     const submitterPart = parts.find((p) => p.user_id === game.submitted_by_user_id);
-    if (submitterPart && myPart.team === submitterPart.team) {
-      return res.status(403).json({ error: 'Only a player from the opposing team can approve this game' });
+    if (submitterPart && sameSide(game, myPart, submitterPart)) {
+      return res.status(403).json({ error: game.game_type === 'ffa' ? 'Another player needs to approve this game' : 'Only a player from the opposing team can approve this game' });
     }
 
     await db.updateTable('games').set({ status: 'official' }).where('id', '=', gameId).execute();
-    await updateElosAfterGame(gameId, db);
+    await replayOfficialGames(db);
     evaluateAchievements(gameId).catch((e) => console.warn('[Achievements]', e.message));
 
     res.json({ ok: true });
@@ -657,8 +781,8 @@ router.post('/:id/dispute', requireAuth, async (req, res) => {
     if (!myPart) return res.status(403).json({ error: 'You are not a participant in this game' });
 
     const submitterPart = parts.find((p) => p.user_id === game.submitted_by_user_id);
-    if (submitterPart && myPart.team === submitterPart.team) {
-      return res.status(403).json({ error: 'Only a player from the opposing team can dispute this game' });
+    if (submitterPart && sameSide(game, myPart, submitterPart)) {
+      return res.status(403).json({ error: game.game_type === 'ffa' ? 'Another player needs to dispute this game' : 'Only a player from the opposing team can dispute this game' });
     }
 
     await db.updateTable('games').set({ status: 'disputed' }).where('id', '=', gameId).execute();
@@ -703,6 +827,28 @@ router.patch('/:id', requireAdmin, async (req, res) => {
     const { rows: editSportRows } = await sql`SELECT sport FROM leagues WHERE id = ${game.league_id}`.execute(db);
     const editSport = editSportRows[0]?.sport || DEFAULT_SPORT;
     const isEuchre = editSport === 'euchre';
+
+    // Stored games: re-score the whole result, under the settings the game was
+    // played with, BEFORE writing anything. Players can't change, only results.
+    let storedEdit = null;
+    if (storedDefinition(editSport)) {
+      const { players } = req.body;
+      if (t1_score !== undefined || t2_score !== undefined || players !== undefined) {
+        const { rows: cur } = await sql`SELECT user_id, team FROM game_participants WHERE game_id = ${gameId}`.execute(db);
+        const sent = Array.isArray(players) ? new Map(players.map((p) => [Number(p?.user_id), p])) : null;
+        if (!sent || sent.size !== cur.length || cur.some((c) => !sent.has(c.user_id))) {
+          return res.status(400).json({ error: 'Send a score for every player in this game' });
+        }
+        // The league may have switched this format off since; the game still stands.
+        const cfg = { ...sportForGame(editSport, game), gameTypes: [game.game_type] };
+        const teamPlayers = (team) => cur.filter((c) => c.team === team).map((c) => sent.get(c.user_id));
+        storedEdit = scoreGame(cfg, {
+          game_type: game.game_type,
+          players: storedPlayers({ game_type: game.game_type, players, team1: teamPlayers(1), team2: teamPlayers(2) }),
+        });
+        if (storedEdit.error) return res.status(400).json({ error: storedEdit.error });
+      }
+    }
 
     // Euchre: validate the edited result (new values merged over the stored
     // ones) BEFORE writing anything, so a bad edit changes nothing.
@@ -749,8 +895,21 @@ router.patch('/:id', requireAdmin, async (req, res) => {
       await db.updateTable('games').set(updates).where('id', '=', gameId).execute();
     }
 
+    if (storedEdit) {
+      await db.transaction().execute(async (trx) => {
+        for (const { user_id, ...row } of storedEdit.rows) {
+          await trx.updateTable('game_participants').set(row)
+            .where('game_id', '=', gameId).where('user_id', '=', user_id).execute();
+        }
+        await writeGameStats(trx, gameId, storedEdit.stats);
+      });
+      await replayOfficialGames(db);
+      // An edit can change who won, and with it a series score.
+      if (game.match_id) await recomputeMatch(db, game.match_id);
+    }
+
     // Update scores if provided
-    if (t1_score !== undefined && t2_score !== undefined) {
+    if (!storedEdit && t1_score !== undefined && t2_score !== undefined) {
       const s1 = parseInt(t1_score);
       const s2 = parseInt(t2_score);
       if (isNaN(s1) || isNaN(s2) || s1 < 0 || s2 < 0) {
@@ -791,7 +950,7 @@ router.patch('/:id', requireAdmin, async (req, res) => {
         .where('team', '=', 2)
         .execute();
 
-      await updateElosAfterGame(gameId, db);
+      await replayOfficialGames(db);
     }
 
     // Euchre counts belong to a TEAM (not "the loser"), so a winner flip
@@ -813,7 +972,7 @@ router.patch('/:id', requireAdmin, async (req, res) => {
         : Math.min(7, Math.max(0, parseInt(balls_remaining)));
       await db.updateTable('game_participants').set({ balls_remaining: null }).where('game_id', '=', gameId).where('is_winner', '=', 1).execute();
       await db.updateTable('game_participants').set({ balls_remaining: clamped }).where('game_id', '=', gameId).where('is_winner', '=', 0).execute();
-      await updateElosAfterGame(gameId, db);
+      await replayOfficialGames(db);
     }
 
     const updated = await db.selectFrom('games').selectAll().where('id', '=', gameId).executeTakeFirstOrThrow();
@@ -851,32 +1010,11 @@ router.patch('/:id', requireAdmin, async (req, res) => {
 router.delete('/:id', requireAdmin, async (req, res) => {
   try {
     const db = getDb();
-    await db.deleteFrom('games').where('id', '=', parseInt(req.params.id)).execute();
+    await deleteGames(db, [parseInt(req.params.id)]);
     res.json({ ok: true });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
 });
-
-async function updateElosAfterGame(gameId, db) {
-  const { rows: games } = await sql`SELECT * FROM games WHERE status = 'official' OR status IS NULL ORDER BY played_at ASC`.execute(db);
-  const officialIds = new Set(games.map((g) => g.id));
-  const { rows: allParticipants } = await sql`SELECT * FROM game_participants`.execute(db);
-  const participants = allParticipants.filter((p) => officialIds.has(p.game_id));
-
-  // Resolve each game's sport from its league so the per-sport ELO marginFn is
-  // used (pool reads balls_remaining; cornhole reads point margin). Default to
-  // cornhole for any game whose league sport can't be resolved — keeps existing
-  // cornhole ratings byte-identical.
-  const { rows: leagueRows } = await sql`SELECT id, sport FROM leagues`.execute(db);
-  const sportByLeague = new Map(leagueRows.map((l) => [l.id, l.sport]));
-  const resolveSport = (game) => sportByLeague.get(game.league_id) || DEFAULT_SPORT;
-
-  // Per-sport ratings (WS-E): each sport's history replays in isolation so a
-  // pool result never moves a cornhole rating. persistSportRatings writes the
-  // table and mirrors cornhole into users.elo_rating.
-  const bySport = recalculateAllElosBySport(games, participants, resolveSport);
-  await persistSportRatings(db, bySport);
-}
 
 module.exports = router;

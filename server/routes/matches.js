@@ -14,7 +14,8 @@ const router = express.Router();
 const { getDb } = require('../db');
 const { requireAuth } = require('../middleware/auth');
 const { matchProgress, parseIds } = require('../lib/matches');
-const { DEFAULT_SPORT, getSport, hasFormat } = require('../lib/sports');
+const { getSport, hasFormat, leagueSport: resolveLeagueSport } = require('../lib/sports');
+const { attachGameStats } = require('../lib/storedGames');
 
 /** Hydrate a list of user ids into display fields, preserving order. */
 async function hydrateUsers(db, ids) {
@@ -36,8 +37,10 @@ router.post('/', requireAuth, async (req, res) => {
 
     // Series are 1v1 or 2v2, limited to the formats this league's sport plays
     // (a partners-only sport has no 1v1).
-    const leagueSport = req.league?.sport || DEFAULT_SPORT;
+    const leagueSport = resolveLeagueSport(req.league);
     if (!['1v1', '2v2'].includes(game_type) || !hasFormat(leagueSport, game_type)) {
+      const playable = ['1v1', '2v2'].filter((f) => hasFormat(leagueSport, f));
+      if (!playable.length) return res.status(400).json({ error: "This league's formats don't have series" });
       return res.status(400).json({ error: `game_type must be one of: ${['1v1', '2v2'].filter((f) => hasFormat(leagueSport, f)).join(', ')}` });
     }
     const sportVariants = getSport(leagueSport).variants;
@@ -165,6 +168,7 @@ async function loadMatch(db, id) {
       .where('gp.game_id', 'in', ids)
       .execute();
     gamesOut = games.map((g) => ({ ...g, participants: parts.filter((p) => p.game_id === g.id) }));
+    await attachGameStats(db, gamesOut);
   }
   return { ...decorated, games: gamesOut };
 }
