@@ -3,8 +3,7 @@ const router = express.Router();
 const { getDb, sql } = require('../db');
 const { requireAuth, requireAdmin } = require('../middleware/auth');
 const { evaluateAchievements } = require('../lib/achievements');
-const { recalculateAllElosBySport } = require('../lib/elo');
-const { persistSportRatings } = require('../lib/sportRatings');
+const { replayOfficialGames, deleteGames } = require('../lib/sportRatings');
 const { DEFAULT_SPORT, getSport, allowedGameTypes, leagueSport: resolveLeagueSport, sportForGame, storedDefinition } = require('../lib/sports');
 const { scoreGame, scoringSettings } = require('../lib/gameDefs');
 const { writeGameStats, attachGameStats } = require('../lib/storedGames');
@@ -659,7 +658,7 @@ router.post('/', requireAuth, async (req, res) => {
       await db.deleteFrom('pending_game_submissions').where('id', 'in', [newSub.id, sub.id]).execute();
 
       if (gameStatus === 'official') {
-        await updateElosAfterGame(gameId, db);
+        await replayOfficialGames(db);
         evaluateAchievements(gameId).catch((e) => console.warn('[Achievements]', e.message));
       }
       if (matchId) await recomputeMatch(db, matchId);
@@ -703,7 +702,7 @@ router.post('/', requireAuth, async (req, res) => {
     await insertParticipants(gameId);
 
     if (gameStatus === 'official') {
-      await updateElosAfterGame(gameId, db);
+      await replayOfficialGames(db);
       evaluateAchievements(gameId).catch((e) => console.warn('[Achievements]', e.message));
     }
     // Update the parent match's running score / completion (WS-G).
@@ -746,7 +745,7 @@ router.post('/:id/approve', requireAuth, async (req, res) => {
     }
 
     await db.updateTable('games').set({ status: 'official' }).where('id', '=', gameId).execute();
-    await updateElosAfterGame(gameId, db);
+    await replayOfficialGames(db);
     evaluateAchievements(gameId).catch((e) => console.warn('[Achievements]', e.message));
 
     res.json({ ok: true });
@@ -893,7 +892,7 @@ router.patch('/:id', requireAdmin, async (req, res) => {
         }
         await writeGameStats(trx, gameId, storedEdit.stats);
       });
-      await updateElosAfterGame(gameId, db);
+      await replayOfficialGames(db);
       // An edit can change who won, and with it a series score.
       if (game.match_id) await recomputeMatch(db, game.match_id);
     }
@@ -940,7 +939,7 @@ router.patch('/:id', requireAdmin, async (req, res) => {
         .where('team', '=', 2)
         .execute();
 
-      await updateElosAfterGame(gameId, db);
+      await replayOfficialGames(db);
     }
 
     // Euchre counts belong to a TEAM (not "the loser"), so a winner flip
@@ -962,7 +961,7 @@ router.patch('/:id', requireAdmin, async (req, res) => {
         : Math.min(7, Math.max(0, parseInt(balls_remaining)));
       await db.updateTable('game_participants').set({ balls_remaining: null }).where('game_id', '=', gameId).where('is_winner', '=', 1).execute();
       await db.updateTable('game_participants').set({ balls_remaining: clamped }).where('game_id', '=', gameId).where('is_winner', '=', 0).execute();
-      await updateElosAfterGame(gameId, db);
+      await replayOfficialGames(db);
     }
 
     const updated = await db.selectFrom('games').selectAll().where('id', '=', gameId).executeTakeFirstOrThrow();
@@ -1000,32 +999,11 @@ router.patch('/:id', requireAdmin, async (req, res) => {
 router.delete('/:id', requireAdmin, async (req, res) => {
   try {
     const db = getDb();
-    await db.deleteFrom('games').where('id', '=', parseInt(req.params.id)).execute();
+    await deleteGames(db, [parseInt(req.params.id)]);
     res.json({ ok: true });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
 });
-
-async function updateElosAfterGame(gameId, db) {
-  const { rows: games } = await sql`SELECT * FROM games WHERE status = 'official' OR status IS NULL ORDER BY played_at ASC`.execute(db);
-  const officialIds = new Set(games.map((g) => g.id));
-  const { rows: allParticipants } = await sql`SELECT * FROM game_participants`.execute(db);
-  const participants = allParticipants.filter((p) => officialIds.has(p.game_id));
-
-  // Resolve each game's sport from its league so the per-sport ELO marginFn is
-  // used (pool reads balls_remaining; cornhole reads point margin). Default to
-  // cornhole for any game whose league sport can't be resolved — keeps existing
-  // cornhole ratings byte-identical.
-  const { rows: leagueRows } = await sql`SELECT id, sport FROM leagues`.execute(db);
-  const sportByLeague = new Map(leagueRows.map((l) => [l.id, l.sport]));
-  const resolveSport = (game) => sportByLeague.get(game.league_id) || DEFAULT_SPORT;
-
-  // Per-sport ratings (WS-E): each sport's history replays in isolation so a
-  // pool result never moves a cornhole rating. persistSportRatings writes the
-  // table and mirrors cornhole into users.elo_rating.
-  const bySport = recalculateAllElosBySport(games, participants, resolveSport);
-  await persistSportRatings(db, bySport);
-}
 
 module.exports = router;
