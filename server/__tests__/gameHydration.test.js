@@ -110,9 +110,9 @@ describe('GET /api/stats/recap (batched participants)', () => {
     const res = await request(app).get('/api/stats/recap?season=2025&week=24');
     expect(res.status).toBe(200);
     expect(res.body.games_played).toBe(5);
-    // Recap sums each team's scores, so the 2v2 blowout (42–20) wins out over
-    // the 1v1 21–3.
-    expect(res.body.biggest_win).toMatchObject({ id: 4, t1Score: 42, t2Score: 20, margin: 22 });
+    // Partners share the team's score, so the 1v1 21–3 beats the 2v2 21–10
+    // (which used to count twice, as 42–20).
+    expect(res.body.biggest_win).toMatchObject({ id: 2, t1Score: 21, t2Score: 3, margin: 18 });
   });
 
   test('a week with no games has no biggest win', async () => {

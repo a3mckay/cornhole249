@@ -32,6 +32,7 @@ require('../instrument'); // Sentry init + dotenv
 const { getDb, runMigrations, sql } = require('../db');
 const { isPro }               = require('../lib/plan');
 const { sendDigestEmail }     = require('../lib/email');
+const { sideScore }           = require('../lib/sideScore');
 const Anthropic               = require('@anthropic-ai/sdk');
 const { hasFormat, formatLabel, leagueSport } = require('../lib/sports');
 const { loadStoredGames }     = require('../lib/storedGames');
@@ -185,11 +186,6 @@ async function processLeague(league, db, label) {
   for (const g of games) {
     if (g.game_type === 'ffa') g.teams[2].sort((a, b) => a.placement - b.placement);
   }
-  // Stored games: everyone on a side carries the side's score, and in a
-  // free-for-all side 2 is several players, so the best score speaks for it.
-  const sideScore = (side) => (cfg.custom
-    ? Math.max(...side.map((p) => p.score))
-    : side.reduce((s, p) => s + p.score, 0));
 
   // ── 3. Highlights ─────────────────────────────────────────────────────────
   const playerWins  = new Map(); // uid → wins this week

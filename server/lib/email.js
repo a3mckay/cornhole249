@@ -14,6 +14,7 @@
  * console instead (safe for local dev without credentials).
  */
 
+const { sideScore } = require('./sideScore');
 const { google } = require('googleapis');
 
 const APP_URL = (process.env.APP_URL || 'http://localhost:5173').replace(/\/$/, '');
@@ -589,7 +590,7 @@ async function sendDigestEmail({ to, name, userId, league, games, highlights, st
   const labels = { first: '1v1', firstType: null, second: '2v2', secondType: '2v2', ...(standingsLabels || {}) };
   // Accent links/buttons in the league's sport colour (cornhole = the original green).
   const { getSport } = require('./sports');
-  const { accent: { primary: accent }, custom } = getSport(league.sport);
+  const accent = getSport(league.sport).accent.primary;
   const { makeUnsubscribeToken } = require('../routes/digest');
   const token     = makeUnsubscribeToken(userId);
   const unsubUrl  = `${APP_URL}/unsubscribe?uid=${userId}&token=${token}`;
@@ -623,8 +624,6 @@ async function sendDigestEmail({ to, name, userId, league, games, highlights, st
         </td>
       </tr>`;
     }
-    // Stored games: teammates each carry the team's score, so don't add them up.
-    const sideScore = (side) => (custom ? side[0].score : side.reduce((s, p) => s + (p.score || 0), 0));
     const score1 = sideScore(t1);
     const score2 = sideScore(t2);
     const [winTeam, winScore, loseTeam, loseScore] =
