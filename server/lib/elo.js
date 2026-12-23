@@ -191,7 +191,9 @@ function recalculateAllElos(games, participants, resolveSport) {
       team2.reduce((s, p) => s + (elos[p.user_id] || 1000), 0) / team2.length;
 
     const team1Won = team1[0].is_winner === 1;
-    const score1 = team1Won ? 1 : 0;
+    // A draw is half a win each, whatever the score. Only stored games allow it.
+    const drawn = Number(team1[0].is_draw) === 1;
+    const score1 = drawn ? 0.5 : (team1Won ? 1 : 0);
     const score2 = 1 - score1;
 
     const exp1 = expectedScore(avgElo1, avgElo2);
@@ -203,7 +205,7 @@ function recalculateAllElos(games, participants, resolveSport) {
     const winnerRow = team1Won ? team1[0] : team2[0];
     const loserRow  = team1Won ? team2[0] : team1[0];
     const sport = getSport(getSportKey(game));
-    const mult = sport.marginFn(winnerRow, loserRow, game);
+    const mult = drawn ? 1 : sport.marginFn(winnerRow, loserRow, game);
     const k = K * mult;
 
     const delta1 = k * (score1 - exp1);

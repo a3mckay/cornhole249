@@ -43,7 +43,7 @@ function swapUserIds(text, fromId, intoId) {
   let extras;
   try { extras = JSON.parse(text); } catch (_) { return null; }
   let changed = false;
-  for (const row of [...(extras?.rows || []), ...(extras?.stats || [])]) {
+  for (const row of [...(extras?.rows || []), ...(extras?.stats || []), ...(extras?.rounds || [])]) {
     if (row.user_id === fromId) { row.user_id = intoId; changed = true; }
   }
   return changed ? JSON.stringify(extras) : null;
@@ -165,10 +165,19 @@ async function mergePlayers(db, { fromId, intoId }) {
       ['users', 'referred_by_user_id'],
       ['game_stats', 'user_id'],
       ['sports', 'created_by_user_id'],
+      ['game_rounds', 'user_id'],
+      ['league_teams', 'created_by_user_id'],
     ];
     for (const [table, col] of simple) {
       await sql`UPDATE ${sql.table(table)} SET ${sql.ref(col)} = ${intoId} WHERE ${sql.ref(col)} = ${fromId}`.execute(trx);
     }
+    // Rosters: (team, user) is unique, so skip teams the real account is on.
+    await sql`
+      INSERT INTO league_team_members (team_id, user_id)
+      SELECT team_id, ${intoId} FROM league_team_members WHERE user_id = ${fromId}
+      ON CONFLICT (team_id, user_id) DO NOTHING
+    `.execute(trx);
+    await sql`DELETE FROM league_team_members WHERE user_id = ${fromId}`.execute(trx);
     // The placeholder never asked to join anything worth keeping; (league, user) is unique.
     await sql`DELETE FROM join_requests WHERE user_id = ${fromId}`.execute(trx);
 

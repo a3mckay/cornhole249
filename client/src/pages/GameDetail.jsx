@@ -12,8 +12,8 @@ import { lonerChip, euchreChip, gameFlourish, validateEuchreResult } from '../li
 import { TeamChips } from '../components/TeamChips';
 import PlacesList from '../components/PlacesList';
 import StoredScoreEntry from '../components/StoredScoreEntry';
-import { sidesFromParticipants, sidesError, editPayload } from '../lib/gameEntry';
-import { specialLines, statChips } from '../lib/gameScoring';
+import { sidesFromGame, sidesError, editPayload } from '../lib/gameEntry';
+import { specialLines, statChips, gameSides, hasScores, joinNames } from '../lib/gameScoring';
 import { ScoreInput, acceptScoreInput } from '../components/EuchreScoreEntry';
 
 export default function GameDetail() {
@@ -40,7 +40,7 @@ export default function GameDetail() {
   useEffect(() => {
     gamesApi.get(id).then((g) => {
       setGame(g);
-      if (g.game_type === 'ffa') return; // odds are for two sides
+      if (!['1v1', '2v2', 'cutthroat'].includes(g.game_type)) return; // odds are for one or two a side
       // Fetch retroactive odds
       const team1 = g.participants.filter((p) => p.team === 1).map((p) => p.user_id);
       const team2 = g.participants.filter((p) => p.team === 2).map((p) => p.user_id);
@@ -87,7 +87,7 @@ export default function GameDetail() {
       team2_loners: t2[0]?.loners ?? 0,
       team2_euchres: t2[0]?.euchres ?? 0,
     });
-    if (stored) setEditSides(sidesFromParticipants(stored, game.game_type, game.participants));
+    if (stored) setEditSides(sidesFromGame(stored, game));
     venuesApi.list().then(setEditVenues).catch(() => {});
     setEditError('');
     setEditing(true);
@@ -116,7 +116,7 @@ export default function GameDetail() {
     if (stored) {
       const err = sidesError(stored, game.game_type, editSides);
       if (err) { setEditError(err); return; }
-      await saveEdit(editPayload(editSides));
+      await saveEdit(editPayload(game.game_type, editSides));
       return;
     }
     const t1s = parseInt(editFields.t1_score);
@@ -166,9 +166,13 @@ export default function GameDetail() {
   const team1 = game.participants.filter((p) => p.team === 1);
   const team2 = game.participants.filter((p) => p.team === 2);
   // Use first player's score — in 2v2, all teammates share the same team score
-  const t1Score = team1[0]?.score ?? 0;
-  const t2Score = team2[0]?.score ?? 0;
-  const t1Won = team1[0]?.is_winner === 1;
+  // Stored games can end in a draw, have no scores, or name only the teams.
+  const { sides: [side1, side2], winner } = gameSides(game, stored);
+  const t1Score = side1.score ?? 0;
+  const t2Score = side2.score ?? 0;
+  const t1Won = stored ? winner === 1 : team1[0]?.is_winner === 1;
+  const t2Won = stored ? winner === 2 : !t1Won;
+  const isDraw = !!stored && winner === 0;
   const weather = game.weather || (game.weather_json ? JSON.parse(game.weather_json) : null);
 
   // Rack-scored = there's a meaningful numeric score to show. Points sports
@@ -176,15 +180,17 @@ export default function GameDetail() {
   // race-to-N. Cutthroat is pure win/loss. Otherwise show "Winner" + the
   // loser's balls-left-on-table instead of a number.
   const isCutthroat = game.game_variant === 'cutthroat';
-  const rackScored = getSport(sport).scoreModel === 'points'
+  const rackScored = stored ? hasScores(stored) : getSport(sport).scoreModel === 'points'
     || (raceToTarget != null && !isCutthroat);
   // Loser's balls left on the table (only captured for 8-ball today).
   const loserParticipant = t1Won ? team2[0] : team1[0];
   const loserBalls = loserParticipant?.balls_remaining;
 
   const teamLabel = (players) => players.map((p) => p.display_name).join(' & ');
+  const label1 = stored ? side1.name : teamLabel(team1);
+  const label2 = stored ? side2.name : teamLabel(team2);
   // Euchre flourishes: per-team chips + whole-game line (🦨 skunk / 😬 nail-biter).
-  const teamChips = (team) => (stored ? statChips(stored, team) : euchreTeamChips(team));
+  const teamChips = (team) => (stored ? statChips(stored, team, team === team1 ? side1.stats : side2.stats) : euchreTeamChips(team));
   const euchreTeamChips = (team) => (isEuchre && team[0]
     ? [lonerChip(team[0].loners || 0), euchreChip(team[0].euchres || 0)].filter(Boolean)
     : []);
@@ -196,10 +202,9 @@ export default function GameDetail() {
 
   // Score cell: a number for rack/points games; "Winner" + the loser's
   // balls-left for win/loss-only games (single 8-ball, cutthroat, …).
-  const renderScore = (isWinner) => {
+  const renderScore = (isWinner, score) => {
     const color = isWinner ? '#16a34a' : 'var(--color-text-secondary)';
     if (rackScored) {
-      const score = isWinner === t1Won ? t1Score : t2Score;
       return <div className="font-display text-5xl mt-2" style={{ color }}>{score}</div>;
     }
     if (isWinner) {
@@ -264,8 +269,10 @@ export default function GameDetail() {
             shareUrl={typeof window !== 'undefined' ? `${window.location.origin}${lp(`games/${game.id}`)}` : ''}
             title={`Game #${game.league_game_number ?? game.id} — ${leagueName || 'Games249'}`}
             text={isFfa
-              ? game.participants.map((p) => `${p.display_name} ${p.score}`).join(' · ')
-              : `${teamLabel(team1)} ${t1Score}–${t2Score} ${teamLabel(team2)}`}
+              ? game.participants.map((p) => (rackScored ? `${p.display_name} ${p.score}` : `${p.placement}. ${p.display_name}`)).join(' · ')
+              : stored && !rackScored
+                ? (isDraw ? `${label1} drew with ${label2}` : `${t1Won ? label1 : label2} beat ${t1Won ? label2 : label1}`)
+                : `${label1} ${t1Score}–${t2Score} ${label2}`}
             entityType="game"
           />
           {!!user?.is_admin && (
@@ -291,26 +298,27 @@ export default function GameDetail() {
         <div className="grid grid-cols-3 text-center items-center gap-2">
           {/* Team 1 */}
           <div className={`px-2 py-4 rounded-xl ${t1Won ? 'bg-green-50' : ''}`}>
-            <div className="flex justify-center gap-1 mb-2">
+            <TeamName side={side1} lp={lp} />
+            <div className="flex justify-center flex-wrap gap-1 mb-2">
               {team1.map((p) => (
                 <Link key={p.user_id} to={lp(`players/${p.user_id}`)}>
-                  <img src={p.avatar_url} alt={p.display_name} className="w-10 h-10 rounded-full border-2"
+                  <img src={p.avatar_url} alt={p.display_name} className={`${team1.length > 2 ? 'w-7 h-7' : 'w-10 h-10'} rounded-full border-2`}
                     style={{ borderColor: t1Won ? '#16a34a' : 'var(--color-border)' }}
                     onError={(e) => { e.target.src = `https://api.dicebear.com/7.x/avataaars/svg?seed=${p.display_name}`; }} />
                 </Link>
               ))}
             </div>
             <div className="font-ui font-semibold text-sm" style={{ color: 'var(--color-text-primary)' }}>
-              {team1.map((p) => p.display_name).join(' & ')}
+              {joinNames(team1.map((p) => p.display_name))}
             </div>
-            {renderScore(t1Won)}
+            {renderScore(t1Won, t1Score)}
             {t1Won && <div className="text-2xl mt-1">🏆</div>}
             <div className="flex justify-center"><TeamChips chips={teamChips(team1)} /></div>
           </div>
 
           {/* VS */}
           <div>
-            <div className="font-display text-3xl" style={{ color: 'var(--color-text-secondary)' }}>vs</div>
+            <div className="font-display text-3xl" style={{ color: 'var(--color-text-secondary)' }}>{isDraw ? 'Draw' : 'vs'}</div>
             <div className="text-xs font-ui mt-1" style={{ color: 'var(--color-text-secondary)' }}>
               Season {game.season}
             </div>
@@ -318,7 +326,7 @@ export default function GameDetail() {
 
           {/* Team 2 — cutthroat shows each loser with their 2nd/3rd finish;
               everything else keeps the grouped-team layout. */}
-          <div className={`px-2 py-4 rounded-xl ${!t1Won ? 'bg-green-50' : ''}`}>
+          <div className={`px-2 py-4 rounded-xl ${t2Won ? 'bg-green-50' : ''}`}>
             {isCutthroat ? (
               <div className="flex flex-col gap-3">
                 {rankedLosers.map((p) => {
@@ -344,20 +352,21 @@ export default function GameDetail() {
               </div>
             ) : (
               <>
-                <div className="flex justify-center gap-1 mb-2">
+                <TeamName side={side2} lp={lp} />
+                <div className="flex justify-center flex-wrap gap-1 mb-2">
                   {team2.map((p) => (
                     <Link key={p.user_id} to={lp(`players/${p.user_id}`)}>
-                      <img src={p.avatar_url} alt={p.display_name} className="w-10 h-10 rounded-full border-2"
-                        style={{ borderColor: !t1Won ? '#16a34a' : 'var(--color-border)' }}
+                      <img src={p.avatar_url} alt={p.display_name} className={`${team2.length > 2 ? 'w-7 h-7' : 'w-10 h-10'} rounded-full border-2`}
+                        style={{ borderColor: t2Won ? '#16a34a' : 'var(--color-border)' }}
                         onError={(e) => { e.target.src = `https://api.dicebear.com/7.x/avataaars/svg?seed=${p.display_name}`; }} />
                     </Link>
                   ))}
                 </div>
                 <div className="font-ui font-semibold text-sm" style={{ color: 'var(--color-text-primary)' }}>
-                  {team2.map((p) => p.display_name).join(' & ')}
+                  {joinNames(team2.map((p) => p.display_name))}
                 </div>
-                {renderScore(!t1Won)}
-                {!t1Won && <div className="text-2xl mt-1">🏆</div>}
+                {renderScore(t2Won, t2Score)}
+                {t2Won && <div className="text-2xl mt-1">🏆</div>}
                 <div className="flex justify-center"><TeamChips chips={teamChips(team2)} /></div>
               </>
             )}
@@ -399,6 +408,10 @@ export default function GameDetail() {
           </div>
         )}
       </div>
+
+      {game.rounds?.length > 0 && stored && (
+        <RoundsTable game={game} cfg={stored} names={isFfa ? null : [label1, label2]} />
+      )}
 
       {/* Meta cards */}
       <div className="grid sm:grid-cols-2 gap-4 mb-5">
@@ -594,6 +607,51 @@ export default function GameDetail() {
       {/* Comments */}
       <div className="card">
         <CommentSection gameId={game.id} comments={game.comments || []} />
+      </div>
+    </div>
+  );
+}
+
+/** A named team's name, above whoever played for it. */
+function TeamName({ side, lp }) {
+  if (!side.team) return null;
+  return (
+    <Link to={lp(`teams/${side.team.id}`)} className="font-display text-lg leading-tight block mb-2 hover:underline break-words" style={{ color: 'var(--color-text-primary)' }}>
+      {side.team.name}
+    </Link>
+  );
+}
+
+/** How the score built up: one column per end, leg or hole. */
+function RoundsTable({ game, cfg, names }) {
+  const { name, plural } = cfg.rounds || { name: 'Round', plural: 'Rounds' };
+  const count = Math.max(...game.rounds.map((r) => r.round_no));
+  const rows = names
+    ? names.map((label, i) => ({ label, of: (r) => r.team === i + 1 }))
+    : game.participants.map((p) => ({ label: p.display_name, of: (r) => r.user_id === p.user_id }));
+  return (
+    <div className="card mb-5">
+      <h3 className="font-display text-lg mb-2" style={{ color: 'var(--color-text-primary)' }}>{plural}</h3>
+      <div className="overflow-x-auto">
+        <table className="font-ui text-sm tabular-nums" data-testid="rounds-table">
+          <thead>
+            <tr style={{ color: 'var(--color-text-secondary)' }}>
+              <th className="text-left pr-3 pb-1 font-semibold">{name}</th>
+              {Array.from({ length: count }, (_, i) => <th key={i + 1} className="px-2 pb-1 font-semibold text-center">{i + 1}</th>)}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row, n) => (
+              // eslint-disable-next-line react/no-array-index-key
+              <tr key={n} className="border-t" style={{ borderColor: 'var(--color-border)', color: 'var(--color-text-primary)' }}>
+                <td className="pr-3 py-1.5 font-semibold"><span className="block max-w-[9rem] truncate">{row.label}</span></td>
+                {Array.from({ length: count }, (_, i) => (
+                  <td key={i + 1} className="px-2 py-1.5 text-center">{game.rounds.find((r) => r.round_no === i + 1 && row.of(r))?.score ?? '–'}</td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
       </div>
     </div>
   );

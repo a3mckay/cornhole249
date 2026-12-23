@@ -48,7 +48,7 @@ function GameRow({ game }) {
         <span style={{ color: 'var(--color-text-secondary)' }}>
           {game.places.map((p, i) => (
             <span key={p.display_name} style={p.placement === 1 ? { color: 'var(--color-text-primary)', fontWeight: 700 } : undefined}>
-              {i > 0 ? ' · ' : ''}{p.display_name} {p.score}
+              {i > 0 ? ' · ' : ''}{p.display_name} {p.score ?? ''}
             </span>
           ))}
         </span>
@@ -58,8 +58,8 @@ function GameRow({ game }) {
       </div>
     );
   }
-  const team1Names = game.team1.map((p) => p.display_name).join(' & ');
-  const team2Names = game.team2.map((p) => p.display_name).join(' & ');
+  const team1Names = game.team1_name || game.team1.map((p) => p.display_name).join(' & ');
+  const team2Names = game.team2_name || game.team2.map((p) => p.display_name).join(' & ');
   const isTeam1Winner = game.winner_team === 1;
   const isTeam2Winner = game.winner_team === 2;
   const date = new Date(game.played_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
@@ -73,7 +73,7 @@ function GameRow({ game }) {
         {team1Names}
       </span>
       <span className="mx-2 font-bold tabular-nums" style={{ color: 'var(--color-text-primary)' }}>
-        {game.score1} – {game.score2}
+        {game.score1 != null ? `${game.score1} – ${game.score2}` : game.winner_team === 0 ? 'drew' : 'vs'}
       </span>
       <span style={{ color: isTeam2Winner ? 'var(--color-text-primary)' : 'var(--color-text-secondary)', fontWeight: isTeam2Winner ? 700 : 400 }}>
         {team2Names}
@@ -127,7 +127,7 @@ function LeaguePreview({ data }) {
                     {player.display_name}
                   </div>
                   <div className="font-ui text-xs" style={{ color: 'var(--color-text-secondary)' }}>
-                    {player.wins}–{player.losses} · {player.win_pct}%
+                    {player.wins}–{player.losses}{player.draws ? `–${player.draws}` : ''} · {player.win_pct}%
                   </div>
                 </div>
               </div>

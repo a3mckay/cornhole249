@@ -196,6 +196,12 @@ export function customGame(key) {
   return s.custom ? s : null;
 }
 
+/** Does this sport keep a table of named teams? */
+export function hasNamedTeams(key) {
+  const game = customGame(key);
+  return !!game?.team?.named && game.gameTypes.includes('team');
+}
+
 /** Everything the league can log: team formats, plus 'ffa' for stored games. */
 export function gameTypes(key) {
   return getSport(key).gameTypes || sportFormats(key);
@@ -222,12 +228,16 @@ export function formatLabel(key, format) {
  * keep the familiar 1v1 / 2v2 pair. Partners-only sports (no 1v1) get an
  * individual 'players' view (each person's record with any partner) plus the
  * existing pair view.
- * Stored games get one view per format, then everyone's combined record.
+ * Stored games get one view per format, then everyone's combined record. The
+ * 'team' view is a table of named teams, or of everyone's team games.
  */
 export function standingsViews(key) {
   const game = customGame(key);
   if (game) {
-    if (game.gameTypes.length === 1) return game.gameTypes[0] === '2v2' ? ['players', '2v2'] : game.gameTypes;
+    if (game.gameTypes.length === 1) {
+      if (game.gameTypes[0] === '2v2') return ['players', '2v2'];
+      return game.gameTypes[0] === 'team' && game.team.named ? ['team', 'players'] : game.gameTypes;
+    }
     return [...game.gameTypes, 'players'];
   }
   return hasFormat(key, '1v1') ? ['1v1', '2v2'] : ['players', '2v2'];

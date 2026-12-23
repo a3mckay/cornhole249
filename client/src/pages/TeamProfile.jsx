@@ -6,6 +6,7 @@ import {
 } from 'recharts';
 import GameCard from '../components/GameCard';
 import { useLeaguePath } from '../contexts/LeagueContext';
+import { recordText, winPctOf } from '../lib/record';
 
 export default function TeamProfile() {
   const { p1, p2 } = useParams();
@@ -77,7 +78,7 @@ export default function TeamProfile() {
               </div>
             )}
             <div className="mt-2 font-ui text-sm" style={{ color: 'var(--color-text-secondary)' }}>
-              {overall.wins}W–{overall.losses}L · {overall.win_pct}% Win Rate · {overall.gp} games together
+              {recordText(overall)} · {overall.win_pct}% Win Rate · {overall.gp} games together
             </div>
             <div className="mt-1 font-ui text-sm" style={{ color: 'var(--color-text-secondary)' }}>
               Best streak: W{overall.best_streak} · Worst: L{overall.worst_streak} · +/-: {overall.plus_minus > 0 ? '+' : ''}{overall.plus_minus}
@@ -150,12 +151,13 @@ export default function TeamProfile() {
                   <th className="text-center pb-2">GP</th>
                   <th className="text-center pb-2">W</th>
                   <th className="text-center pb-2">L</th>
+                  {overall.draws > 0 && <th className="text-center pb-2">D</th>}
                   <th className="text-right pb-2">Win%</th>
                 </tr>
               </thead>
               <tbody>
                 {seasons.map((s) => {
-                  const pct = s.gp > 0 ? Math.round((s.wins / s.gp) * 100) : 0;
+                  const pct = winPctOf(s);
                   return (
                     <tr key={s.season} className="border-t" style={{ borderColor: 'var(--color-border)' }}>
                       <td className="py-2 font-semibold" style={{ color: 'var(--color-text-primary)' }}>
@@ -164,6 +166,7 @@ export default function TeamProfile() {
                       <td className="text-center py-2" style={{ color: 'var(--color-text-secondary)' }}>{s.gp}</td>
                       <td className="text-center py-2" style={{ color: 'var(--color-win)' }}>{s.wins}</td>
                       <td className="text-center py-2" style={{ color: 'var(--color-loss)' }}>{s.losses}</td>
+                      {overall.draws > 0 && <td className="text-center py-2" style={{ color: 'var(--color-draw)' }}>{s.draws}</td>}
                       <td className="text-right py-2" style={{ color: 'var(--color-secondary)' }}>{pct}%</td>
                     </tr>
                   );
@@ -180,7 +183,7 @@ export default function TeamProfile() {
           <h2 className="font-display text-xl mb-4" style={{ color: 'var(--color-text-primary)' }}>Head-to-Head</h2>
           <div className="flex flex-col gap-2">
             {h2h.map((matchup, i) => {
-              const pct = matchup.gp > 0 ? Math.round((matchup.wins / matchup.gp) * 100) : 0;
+              const pct = winPctOf(matchup);
               const oppIds = matchup.opponents.map((o) => o.user_id).sort((a, b) => a - b);
               const oppPath = lp(`teams/${oppIds[0]}/${oppIds[1]}`);
               return (
@@ -201,6 +204,7 @@ export default function TeamProfile() {
                   <div className="flex items-center gap-3 text-sm font-ui">
                     <span style={{ color: 'var(--color-win)' }}>{matchup.wins}W</span>
                     <span style={{ color: 'var(--color-loss)' }}>{matchup.losses}L</span>
+                    {matchup.draws > 0 && <span style={{ color: 'var(--color-draw)' }}>{matchup.draws}D</span>}
                     <span className="font-semibold" style={{ color: 'var(--color-secondary)' }}>{pct}%</span>
                     <span className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>({matchup.gp}G)</span>
                   </div>

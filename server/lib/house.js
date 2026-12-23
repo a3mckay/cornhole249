@@ -17,6 +17,8 @@
  *   (is_winner is 1/0; team is 1/2; one row per participant per game.)
  */
 
+const { outcome, versus } = require('./record');
+
 // A player needs at least this many games in a sport to be ranked in it.
 const MIN_GAMES_FOR_PERCENTILE = 1;
 // "Winning record" threshold for jack-of-all-trades (win %).
@@ -68,10 +70,12 @@ function aggregate(rows) {
     sportsSeen.add(r.sport);
     if (!bySport.has(r.sport)) bySport.set(r.sport, new Map());
     const players = bySport.get(r.sport);
-    if (!players.has(r.user_id)) players.set(r.user_id, { wins: 0, gp: 0 });
+    if (!players.has(r.user_id)) players.set(r.user_id, { wins: 0, draws: 0, gp: 0 });
     const ps = players.get(r.user_id);
     ps.gp += 1;
-    ps.wins += r.is_winner ? 1 : 0;
+    const got = outcome(r);
+    if (got === 'W') ps.wins += 1;
+    if (got === 'D') ps.draws += 1;
 
     if (!games.has(r.game_id)) games.set(r.game_id, { sport: r.sport, parts: [] });
     games.get(r.game_id).parts.push(r);
@@ -82,7 +86,7 @@ function aggregate(rows) {
   for (const [sport, players] of bySport) {
     const winPct = new Map();
     for (const [uid, s] of players) {
-      if (s.gp >= MIN_GAMES_FOR_PERCENTILE) winPct.set(uid, s.wins / s.gp);
+      if (s.gp >= MIN_GAMES_FOR_PERCENTILE) winPct.set(uid, rate(s));
     }
     sportPercentiles.set(sport, percentiles(winPct));
   }
@@ -98,10 +102,11 @@ function aggregate(rows) {
         // Win rate (0..100) is the headline metric for the overview boards —
         // it's the number players actually understand. percentile is retained
         // for any field-normalized view but no longer drives the rankings.
-        win_pct: s.gp > 0 ? (s.wins / s.gp) * 100 : null,
+        win_pct: s.gp > 0 ? rate(s) * 100 : null,
         wins: s.wins,
         gp: s.gp,
-        losses: s.gp - s.wins,
+        draws: s.draws,
+        losses: s.gp - s.wins - s.draws,
       });
     }
   }
@@ -109,29 +114,34 @@ function aggregate(rows) {
   // Pairwise opponent ledger: directed wins, keyed `${a}` -> `${b}` -> {wins, games, bySport}.
   // We store both directions for easy nemesis lookup.
   const ledger = new Map(); // a -> Map(b -> { aWins, games, bySport: Map(sport->{aWins,games}) })
-  function bump(a, b, aWon, sport) {
+  function bump(a, b, result, sport) { // result: 1 a did better, 0 level, -1 b did
     if (!ledger.has(a)) ledger.set(a, new Map());
     const m = ledger.get(a);
-    if (!m.has(b)) m.set(b, { aWins: 0, games: 0, bySport: new Map() });
+    if (!m.has(b)) m.set(b, { aWins: 0, draws: 0, games: 0, bySport: new Map() });
     const e = m.get(b);
     e.games += 1;
-    e.aWins += aWon ? 1 : 0;
-    if (!e.bySport.has(sport)) e.bySport.set(sport, { aWins: 0, games: 0 });
+    if (result > 0) e.aWins += 1;
+    if (result === 0) e.draws += 1;
+    if (!e.bySport.has(sport)) e.bySport.set(sport, { aWins: 0, draws: 0, games: 0 });
     const se = e.bySport.get(sport);
     se.games += 1;
-    se.aWins += aWon ? 1 : 0;
+    if (result > 0) se.aWins += 1;
+    if (result === 0) se.draws += 1;
   }
   for (const { sport, parts } of games.values()) {
     const t1 = parts.filter((p) => p.team === 1);
     const t2 = parts.filter((p) => p.team === 2);
     for (const a of t1) for (const b of t2) {
-      bump(a.user_id, b.user_id, !!a.is_winner, sport);
-      bump(b.user_id, a.user_id, !!b.is_winner, sport);
+      bump(a.user_id, b.user_id, versus(a, b), sport);
+      bump(b.user_id, a.user_id, versus(b, a), sport);
     }
   }
 
   return { bySport, sportPercentiles, playerSports, ledger, sports: [...sportsSeen] };
 }
+
+/** Share of games won, 0..1. A draw is half. */
+const rate = (s) => (s.wins + s.draws / 2) / s.gp;
 
 /** Average of a player's win % across the sports they've played. */
 function avgWinPct(sportMap) {
@@ -211,12 +221,13 @@ function buildH2H(agg, p1, p2, hydrate = (id) => ({ user_id: id })) {
   const m = agg.ledger.get(p1);
   const e = m && m.get(p2);
   const bySport = {};
-  let p1Wins = 0, games = 0;
+  let p1Wins = 0, draws = 0, games = 0;
   if (e) {
     games = e.games;
     p1Wins = e.aWins;
+    draws = e.draws;
     for (const [sport, se] of e.bySport) {
-      bySport[sport] = { p1_wins: se.aWins, p2_wins: se.games - se.aWins, games: se.games };
+      bySport[sport] = { p1_wins: se.aWins, p2_wins: se.games - se.aWins - se.draws, draws: se.draws, games: se.games };
     }
   }
   return {
@@ -224,7 +235,8 @@ function buildH2H(agg, p1, p2, hydrate = (id) => ({ user_id: id })) {
     player2: hydrate(p2),
     games,
     p1_wins: p1Wins,
-    p2_wins: games - p1Wins,
+    p2_wins: games - p1Wins - draws,
+    draws,
     by_sport: bySport,
   };
 }
@@ -236,23 +248,24 @@ function buildNemesis(agg, userId, hydrate = (id) => ({ user_id: id })) {
   let worst = null;
   for (const [opp, e] of m) {
     if (e.games < MIN_MEETINGS_FOR_NEMESIS) continue;
-    const winRate = e.aWins / e.games; // user's win rate vs this opponent
+    const winRate = (e.aWins + e.draws / 2) / e.games; // user's win rate vs this opponent
     if (worst == null || winRate < worst.winRate ||
         (winRate === worst.winRate && e.games > worst.games)) {
-      worst = { opp, winRate, games: e.games, aWins: e.aWins };
+      worst = { opp, winRate, games: e.games, aWins: e.aWins, draws: e.draws };
     }
   }
   if (!worst) return null;
   const bySport = {};
   for (const [sport, se] of m.get(worst.opp).bySport) {
-    bySport[sport] = { wins: se.aWins, losses: se.games - se.aWins, games: se.games };
+    bySport[sport] = { wins: se.aWins, losses: se.games - se.aWins - se.draws, draws: se.draws, games: se.games };
   }
   return {
     player: hydrate(userId),
     nemesis: hydrate(worst.opp),
     games: worst.games,
     wins: worst.aWins,
-    losses: worst.games - worst.aWins,
+    losses: worst.games - worst.aWins - worst.draws,
+    draws: worst.draws,
     win_rate: round1(worst.winRate * 100),
     by_sport: bySport,
   };

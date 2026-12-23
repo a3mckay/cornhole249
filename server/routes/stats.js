@@ -2,7 +2,8 @@ const express = require('express');
 const router = express.Router();
 const { getDb, sql } = require('../db');
 const { DEFAULT_SPORT, getSport, leagueSport: resolveLeagueSport } = require('../lib/sports');
-const { sideScore } = require('../lib/sideScore');
+const { sideScores } = require('../lib/sideScore');
+const { versus, record, bestAndWorst, currentStreak, sqlDraws, sqlRate } = require('../lib/record');
 // Weather only means something for outdoor sports. Indoor leagues (pool,
 // euchre) may still hold weather saved on games logged before that rule
 // existed — never show it.
@@ -12,12 +13,13 @@ const isIndoorLeague = (req) => getSport(req.league?.sport || DEFAULT_SPORT).out
 const { eloExpr, eloJoin, applySportElo } = require('../lib/sportRatings');
 const { idList, usersById } = require('../lib/gameHydration');
 
-// SQL fragment restricting to a single game_type ('1v1' | '2v2' | 'ffa'); empty for any
+// SQL fragment restricting to a single game_type ('1v1' | '2v2' | 'team' | 'ffa'); empty for any
 // other value (e.g. 'all' or undefined) so all game types are included.
 function gameTypeCond(type) {
   if (type === '1v1') return sql`AND g.game_type = '1v1'`;
   if (type === '2v2') return sql`AND g.game_type = '2v2'`;
   if (type === 'ffa') return sql`AND g.game_type = 'ffa'`;
+  if (type === 'team') return sql`AND g.game_type = 'team'`;
   return sql``;
 }
 
@@ -58,7 +60,7 @@ router.get('/rivals', async (req, res) => {
     // 2v2: pair-vs-pair rivalries — all participants in one query, grouped in JS
     // (was one query per 2v2 game).
     const { rows: allParts2v2 } = await sql`
-      SELECT gp.game_id, gp.user_id, gp.team, gp.is_winner, u.display_name, u.avatar_url
+      SELECT gp.game_id, gp.user_id, gp.team, gp.is_winner, gp.is_draw, u.display_name, u.avatar_url
       FROM game_participants gp
       JOIN users u ON u.id = gp.user_id
       JOIN games g ON g.id = gp.game_id
@@ -92,9 +94,9 @@ router.get('/rivals', async (req, res) => {
 
       const m = matchups[mKey];
       m.games_played++;
-      const sideAUserId = sideA[0].user_id;
-      const sideAWon = parts.find((p) => p.user_id === sideAUserId)?.is_winner === 1;
-      if (sideAWon) m.team1_wins++; else m.team2_wins++;
+      const better = versus(sideA[0], sideB[0]);
+      if (better > 0) m.team1_wins++;
+      else if (better < 0) m.team2_wins++;
     }
 
     res.json(Object.values(matchups).sort((a, b) => b.games_played - a.games_played).slice(0, 10));
@@ -113,7 +115,7 @@ router.get('/performers', async (req, res) => {
     const { rows } = await sql`
       SELECT
         gp.user_id, u.display_name, u.nickname, u.avatar_url,
-        COUNT(*) as gp, SUM(gp.is_winner) as wins
+        COUNT(*) as gp, SUM(gp.is_winner) as wins, ${sqlDraws} as draws
       FROM game_participants gp
       JOIN games g ON gp.game_id = g.id AND g.league_id = ${req.leagueId}
         ${season ? sql`AND g.season = ${parseInt(season)}` : sql``}
@@ -121,15 +123,12 @@ router.get('/performers', async (req, res) => {
       JOIN users u ON gp.user_id = u.id
       GROUP BY gp.user_id, u.display_name, u.nickname, u.avatar_url
       HAVING COUNT(*) >= 1
-      ORDER BY SUM(gp.is_winner) * 1.0 / COUNT(*) DESC
+      ORDER BY ${sqlRate} DESC
     `.execute(db);
 
     const withPct = rows.map((r) => ({
       ...r,
-      gp: parseInt(r.gp),
-      wins: parseInt(r.wins),
-      win_pct: Math.round((parseInt(r.wins) / parseInt(r.gp)) * 1000) / 10,
-      losses: parseInt(r.gp) - parseInt(r.wins),
+      ...record(r),
     }));
 
     const mid = Math.ceil(withPct.length / 2);
@@ -154,7 +153,8 @@ router.get('/head-to-head', async (req, res) => {
 
     const { rows: games } = await sql`
       SELECT g.id, g.played_at, g.game_type,
-        a.is_winner as p1_won, a.score as p1_score, b.score as p2_score
+        a.is_winner as p1_won, a.score as p1_score, b.score as p2_score,
+        a.is_draw as p1_drew, b.is_winner as p2_won, b.is_draw as p2_drew
       FROM games g
       JOIN game_participants a ON a.game_id = g.id AND a.user_id = ${p1}
       JOIN game_participants b ON b.game_id = g.id AND b.user_id = ${p2} AND b.team != a.team
@@ -162,8 +162,10 @@ router.get('/head-to-head', async (req, res) => {
       ORDER BY g.played_at DESC
     `.execute(db);
 
-    const p1_wins = games.filter((g) => g.p1_won).length;
-    const p2_wins = games.length - p1_wins;
+    // Sharing first place in a free-for-all still beats whoever came behind.
+    const better = (g) => versus({ is_winner: g.p1_won, is_draw: g.p1_drew }, { is_winner: g.p2_won, is_draw: g.p2_drew });
+    const p1_wins = games.filter((g) => better(g) > 0).length;
+    const p2_wins = games.filter((g) => better(g) < 0).length;
 
     const [u1, u2] = await Promise.all([
       db.selectFrom('users').select(['id', 'display_name', 'nickname', 'avatar_url', 'elo_rating']).where('id', '=', p1).executeTakeFirst(),
@@ -171,7 +173,7 @@ router.get('/head-to-head', async (req, res) => {
     ]);
     await applySportElo(db, req, [u1, u2]);
 
-    res.json({ player1: u1, player2: u2, total_games: games.length, p1_wins, p2_wins, last5: games.slice(0, 5) });
+    res.json({ player1: u1, player2: u2, total_games: games.length, p1_wins, p2_wins, draws: games.length - p1_wins - p2_wins, last5: games.slice(0, 5) });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
@@ -189,7 +191,8 @@ router.get('/weather', async (req, res) => {
       SELECT
         g.weather_json::json->>'condition' as condition,
         COUNT(*) as gp,
-        SUM(gp.is_winner) as wins
+        SUM(gp.is_winner) as wins,
+        ${sqlDraws} as draws
       FROM game_participants gp
       JOIN games g ON gp.game_id = g.id
       WHERE g.weather_json IS NOT NULL AND g.league_id = ${req.leagueId}
@@ -200,9 +203,7 @@ router.get('/weather', async (req, res) => {
 
     res.json(rows.map((r) => ({
       ...r,
-      gp: parseInt(r.gp),
-      wins: parseInt(r.wins),
-      win_pct: parseInt(r.gp) > 0 ? Math.round((parseInt(r.wins) / parseInt(r.gp)) * 1000) / 10 : 0,
+      ...record(r),
     })));
   } catch (e) {
     res.status(500).json({ error: e.message });
@@ -219,7 +220,8 @@ router.get('/venue', async (req, res) => {
       SELECT
         v.id as venue_id, v.name as venue_name,
         COUNT(DISTINCT g.id) as gp,
-        SUM(CASE WHEN gp.is_winner = 1 THEN 1 ELSE 0 END) as wins
+        SUM(CASE WHEN gp.is_winner = 1 THEN 1 ELSE 0 END) as wins,
+        ${sqlDraws} as draws
       FROM game_participants gp
       JOIN games g ON gp.game_id = g.id AND g.league_id = ${req.leagueId}
       JOIN venues v ON g.venue_id = v.id
@@ -229,9 +231,7 @@ router.get('/venue', async (req, res) => {
 
     res.json(rows.map((r) => ({
       ...r,
-      gp: parseInt(r.gp),
-      wins: parseInt(r.wins),
-      win_pct: parseInt(r.gp) > 0 ? Math.round((parseInt(r.wins) / parseInt(r.gp)) * 1000) / 10 : 0,
+      ...record(r),
     })));
   } catch (e) {
     res.status(500).json({ error: e.message });
@@ -242,23 +242,26 @@ router.get('/venue', async (req, res) => {
 router.get('/point-differential', async (req, res) => {
   try {
     const db = getDb();
+    const cfg = resolveLeagueSport(req.league);
+    if (cfg.scoreModel === 'result') return res.json([]); // no scores to compare
+    const low = cfg.result === 'low'; // good stays positive
     const { season } = req.query;
 
     const { rows } = await sql`
       SELECT
         gp.user_id, u.display_name, u.nickname, u.avatar_url,
         COUNT(*) as gp,
-        AVG(gp.score - opp_team.opp_score) as avg_diff
+        AVG(${low ? sql`opp_team.opp_score - gp.score` : sql`gp.score - opp_team.opp_score`}) as avg_diff
       FROM game_participants gp
       JOIN games g ON gp.game_id = g.id AND g.league_id = ${req.leagueId}
         ${season ? sql`AND g.season = ${parseInt(season)}` : sql``}
       JOIN users u ON gp.user_id = u.id
       JOIN (
-        SELECT game_id, team, MAX(score) as opp_score FROM game_participants GROUP BY game_id, team
+        SELECT game_id, team, ${low ? sql`MIN(score)` : sql`MAX(score)`} as opp_score FROM game_participants GROUP BY game_id, team
       ) opp_team ON opp_team.game_id = gp.game_id AND opp_team.team != gp.team
       GROUP BY gp.user_id, u.display_name, u.nickname, u.avatar_url
       HAVING COUNT(*) >= 1
-      ORDER BY AVG(gp.score - opp_team.opp_score) DESC
+      ORDER BY avg_diff DESC
     `.execute(db);
 
     res.json(rows.map((r) => ({
@@ -278,14 +281,17 @@ router.get('/clutch', async (req, res) => {
     const { season } = req.query;
     const cfg = resolveLeagueSport(req.league);
 
+    if (cfg.scoreModel === 'result') return res.json([]); // no scores, no close finishes
     // Stored games: "close" is part of the game's definition (3 points means
     // little in a game to 121), and it's the winner against the runner-up.
     // Whoever trailed further back wasn't in the close finish. MAX, because both
-    // partners in a doubles game carry the team's score.
+    // partners in a doubles game carry the team's score. A draw isn't won or
+    // lost, so it doesn't count either way.
+    const runnerUp = cfg.result === 'low' ? sql`MIN` : sql`MAX`;
     const closeGames = cfg.custom ? sql`(
         SELECT game_id FROM game_participants
         GROUP BY game_id
-        HAVING MAX(CASE WHEN is_winner = 1 THEN score END) - MAX(CASE WHEN is_winner = 0 THEN score END) <= ${cfg.scoring.close}
+        HAVING ABS(MAX(CASE WHEN is_winner = 1 THEN score END) - ${runnerUp}(CASE WHEN is_winner = 0 THEN score END)) <= ${cfg.scoring.close}
       ) close ON close.game_id = gp.game_id AND (gp.placement IS NULL OR gp.placement <= 2)` : sql`(
         SELECT game_id FROM game_participants
         GROUP BY game_id
@@ -295,7 +301,7 @@ router.get('/clutch', async (req, res) => {
     const { rows } = await sql`
       SELECT
         gp.user_id, u.display_name, u.nickname, u.avatar_url,
-        COUNT(*) as gp, SUM(gp.is_winner) as wins
+        COUNT(*) as gp, SUM(gp.is_winner) as wins, ${sqlDraws} as draws
       FROM game_participants gp
       JOIN games g ON gp.game_id = g.id AND g.league_id = ${req.leagueId}
         ${season ? sql`AND g.season = ${parseInt(season)}` : sql``}
@@ -303,14 +309,12 @@ router.get('/clutch', async (req, res) => {
       JOIN ${closeGames}
       GROUP BY gp.user_id, u.display_name, u.nickname, u.avatar_url
       HAVING COUNT(*) >= 2
-      ORDER BY SUM(gp.is_winner) * 1.0 / COUNT(*) DESC
+      ORDER BY ${sqlRate} DESC
     `.execute(db);
 
     res.json(rows.map((r) => ({
       ...r,
-      gp: parseInt(r.gp),
-      wins: parseInt(r.wins),
-      win_pct: parseInt(r.gp) > 0 ? Math.round((parseInt(r.wins) / parseInt(r.gp)) * 1000) / 10 : 0,
+      ...record(r),
     })));
   } catch (e) {
     res.status(500).json({ error: e.message });
@@ -344,12 +348,14 @@ router.get('/recap', async (req, res) => {
       for (const p of weekParts) partsByGame.get(p.game_id)?.push(p);
     }
 
+    const cfg = resolveLeagueSport(req.league);
     let biggestWin = null;
     let maxMargin = 0;
     for (const game of games) {
       const participants = partsByGame.get(game.id) || [];
-      const t1Score = sideScore(participants.filter((p) => p.team === 1));
-      const t2Score = sideScore(participants.filter((p) => p.team === 2));
+      const scores = sideScores(game, participants, cfg);
+      if (!scores) break;
+      const [t1Score, t2Score] = scores;
       const margin = Math.abs(t1Score - t2Score);
       if (margin > maxMargin) {
         maxMargin = margin;
@@ -367,14 +373,14 @@ router.get('/recap', async (req, res) => {
     const topCommenter = topCommenterRows[0] || null;
 
     const { rows: potwRows } = await sql`
-      SELECT u.display_name, u.nickname, COUNT(*) as gp, SUM(gp.is_winner) as wins
+      SELECT u.display_name, u.nickname, COUNT(*) as gp, SUM(gp.is_winner) as wins, ${sqlDraws} as draws
       FROM game_participants gp
       JOIN games g ON gp.game_id = g.id
       JOIN users u ON gp.user_id = u.id
       WHERE g.league_id = ${req.leagueId} AND g.played_at >= ${start.toISOString()} AND g.played_at < ${end.toISOString()}
       GROUP BY gp.user_id, u.display_name, u.nickname
       HAVING COUNT(*) >= 2
-      ORDER BY SUM(gp.is_winner) * 1.0 / COUNT(*) DESC LIMIT 1
+      ORDER BY ${sqlRate} DESC LIMIT 1
     `.execute(db);
     const potw = potwRows[0] || null;
 
@@ -418,7 +424,7 @@ router.get('/streaks', async (req, res) => {
     const typeCond = gameTypeCond(type);
 
     const { rows } = await sql`
-      SELECT gp.user_id, u.display_name, u.avatar_url, gp.is_winner, g.played_at
+      SELECT gp.user_id, u.display_name, u.avatar_url, gp.is_winner, gp.is_draw, g.played_at
       FROM game_participants gp
       JOIN games g ON gp.game_id = g.id AND g.league_id = ${req.leagueId}
         ${season ? sql`AND g.season = ${parseInt(season)}` : sql``}
@@ -430,22 +436,14 @@ router.get('/streaks', async (req, res) => {
     const byUser = {};
     for (const row of rows) {
       if (!byUser[row.user_id]) byUser[row.user_id] = { user_id: row.user_id, display_name: row.display_name, avatar_url: row.avatar_url, results: [] };
-      byUser[row.user_id].results.push(row.is_winner === 1 ? 'W' : 'L');
+      byUser[row.user_id].results.push(row);
     }
 
     const result = Object.values(byUser).map(({ user_id, display_name, avatar_url, results }) => {
-      let maxWin = 0, maxLoss = 0, tempW = 0, tempL = 0;
-      for (const r of results) {
-        if (r === 'W') { tempW++; tempL = 0; maxWin = Math.max(maxWin, tempW); }
-        else { tempL++; tempW = 0; maxLoss = Math.max(maxLoss, tempL); }
-      }
-      let curStreak = 0;
-      if (results.length > 0) {
-        const last = results[results.length - 1];
-        let s = 0;
-        for (let i = results.length - 1; i >= 0; i--) { if (results[i] === last) s++; else break; }
-        curStreak = last === 'W' ? s : -s;
-      }
+      const { best: maxWin, worst: maxLoss } = bestAndWorst(results);
+      // Above zero is a winning run, below a losing one; 0 after a draw.
+      const now = currentStreak([...results].reverse());
+      const curStreak = { W: 1, D: 0, L: -1 }[now[0]] * Number(now.slice(1));
       return { user_id, display_name, avatar_url, max_win_streak: maxWin, max_loss_streak: maxLoss, current_streak: curStreak, gp: results.length };
     });
 
@@ -529,22 +527,20 @@ router.get('/weather-performers', async (req, res) => {
       conditions.map(async (condition) => {
         const { rows: players } = await sql`
           SELECT gp.user_id, u.display_name, u.avatar_url,
-            COUNT(*) as gp, SUM(gp.is_winner) as wins
+            COUNT(*) as gp, SUM(gp.is_winner) as wins, ${sqlDraws} as draws
           FROM game_participants gp
           JOIN games g ON gp.game_id = g.id AND g.league_id = ${req.leagueId}
           JOIN users u ON u.id = gp.user_id
           WHERE g.weather_json::json->>'condition' = ${condition}
           GROUP BY gp.user_id, u.display_name, u.avatar_url
           HAVING COUNT(*) >= 1
-          ORDER BY SUM(gp.is_winner) * 1.0 / COUNT(*) DESC LIMIT 3
+          ORDER BY ${sqlRate} DESC LIMIT 3
         `.execute(db);
         return {
           condition,
           players: players.map((p) => ({
             ...p,
-            gp: parseInt(p.gp),
-            wins: parseInt(p.wins),
-            win_pct: Math.round((parseInt(p.wins) / parseInt(p.gp)) * 1000) / 10,
+            ...record(p),
           })),
         };
       })

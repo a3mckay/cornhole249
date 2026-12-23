@@ -5,6 +5,7 @@ import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell } from 
 import UpgradeModal from '../components/UpgradeModal';
 import { useLeague, useLeaguePath } from '../contexts/LeagueContext';
 import GameStatLeaders from '../components/GameStatLeaders';
+import { recordText } from '../lib/record';
 import { sportFormats, gameTypes, formatLabel, getSport, customGame } from '../sports';
 
 const CURRENT_YEAR = new Date().getFullYear();
@@ -225,7 +226,7 @@ export default function Stats() {
                     <div className="flex-1 min-w-0">
                       <span className="font-ui font-semibold text-sm" style={{ color: 'var(--color-text-primary)' }}>{p.display_name}</span>
                       <span className="text-xs ml-2" style={{ color: 'var(--color-text-secondary)' }}>
-                        {p.gp}GP · {p.wins}W · {p.losses}L
+                        {p.gp}GP · {recordText(p, ' · ')}
                       </span>
                     </div>
                     <span
@@ -606,6 +607,7 @@ export default function Stats() {
                       </div>
                       <div className="flex h-4 rounded-full overflow-hidden">
                         <div style={{ width: `${Math.round((r.p1_wins / r.games_played) * 100)}%`, background: 'var(--color-primary)' }} />
+                        <DrawnBar games={r.games_played} decided={r.p1_wins + r.p2_wins} />
                         <div style={{ flex: 1, background: 'var(--color-secondary)' }} />
                       </div>
                       <div className="flex justify-between text-xs font-ui mt-0.5" style={{ color: 'var(--color-text-secondary)' }}>
@@ -642,6 +644,7 @@ export default function Stats() {
                       </div>
                       <div className="flex h-4 rounded-full overflow-hidden">
                         <div style={{ width: `${Math.round((r.team1_wins / r.games_played) * 100)}%`, background: 'var(--color-primary)' }} />
+                        <DrawnBar games={r.games_played} decided={r.team1_wins + r.team2_wins} />
                         <div style={{ flex: 1, background: 'var(--color-secondary)' }} />
                       </div>
                       <div className="flex justify-between text-xs font-ui mt-0.5" style={{ color: 'var(--color-text-secondary)' }}>
@@ -664,4 +667,11 @@ export default function Stats() {
       )}
     </div>
   );
+}
+
+/** The drawn share of a rivalry, between the two sides' wins. */
+function DrawnBar({ games, decided }) {
+  const drawn = games - decided;
+  if (drawn <= 0) return null;
+  return <div title={`${drawn} drawn`} style={{ width: `${Math.round((drawn / games) * 100)}%`, background: 'var(--color-draw)' }} />;
 }

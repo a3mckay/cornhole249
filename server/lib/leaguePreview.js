@@ -3,6 +3,9 @@ const { sql } = require('../db');
 const { FREE_MEMBER_CAP, leagueHasProAccess } = require('./plan');
 const { headlineView, leagueSport, formatLabel } = require('./sports');
 const { attachGameStats } = require('./storedGames');
+const { gameSides } = require('./gameSides');
+const { record, sqlDraws, sqlPoints, sqlRate } = require('./record');
+const { teamStandings } = require('./leagueTeams');
 
 async function leaguePreview(db, leagueId) {
   const year = new Date().getFullYear();
@@ -39,7 +42,7 @@ async function leaguePreview(db, leagueId) {
       u.avatar_url,
       COUNT(*) as gp,
       SUM(gp.is_winner) as wins,
-      COUNT(*) - SUM(gp.is_winner) as losses
+      ${sqlDraws} as draws
     FROM game_participants gp
     JOIN games g ON gp.game_id = g.id
       ${headlineView(sportCfg) === '1v1' ? sql`AND g.game_type = '1v1'` : sql``}
@@ -47,24 +50,29 @@ async function leaguePreview(db, leagueId) {
       AND g.league_id = ${leagueId}
     JOIN users u ON gp.user_id = u.id
     GROUP BY gp.user_id, u.display_name, u.avatar_url
-    ORDER BY SUM(gp.is_winner) * 2 DESC,
-             SUM(gp.is_winner) * 1.0 / COUNT(*) DESC
+    ORDER BY ${sqlPoints} DESC,
+             ${sqlRate} DESC
     LIMIT 3
   `.execute(db);
 
-  const top3 = top3Rows.map((r, i) => ({
+  // Teams that log by name alone have no player records, so lead with the teams.
+  const topTeams = !top3Rows.length && sportCfg.team?.named
+    ? (await teamStandings(db, leagueId, { season: year, cfg: sportCfg })).slice(0, 3)
+      .map(({ rank, name, wins, losses, draws, win_pct }) => ({ rank, display_name: name, avatar_url: null, wins, losses, draws, win_pct }))
+    : null;
+
+  const top3 = topTeams || top3Rows.map((r, i) => ({
     rank: i + 1,
     display_name: r.display_name,
     avatar_url: r.avatar_url,
-    wins: parseInt(r.wins),
-    losses: parseInt(r.losses),
-    win_pct: parseInt(r.gp) > 0
-      ? Math.round((parseInt(r.wins) / parseInt(r.gp)) * 1000) / 10
-      : 0,
+    wins: record(r).wins,
+    losses: record(r).losses,
+    draws: record(r).draws,
+    win_pct: record(r).win_pct,
   }));
 
   const { rows: recentGames } = await sql`
-    SELECT g.id, g.game_type, g.played_at, v.name as venue_name
+    SELECT g.*, v.name as venue_name
     FROM games g
     LEFT JOIN venues v ON g.venue_id = v.id
     WHERE g.league_id = ${leagueId}
@@ -75,15 +83,19 @@ async function leaguePreview(db, leagueId) {
   const hydratedGames = await Promise.all(
     recentGames.map(async (g) => {
       const { rows: participants } = await sql`
-        SELECT gp.id, gp.team, gp.score, gp.is_winner, gp.placement, u.display_name, u.avatar_url
+        SELECT gp.id, gp.team, gp.score, gp.is_winner, gp.is_draw, gp.placement, u.display_name, u.avatar_url
         FROM game_participants gp
         JOIN users u ON gp.user_id = u.id
         WHERE gp.game_id = ${g.id}
-        ORDER BY gp.team
+        ORDER BY gp.team, gp.id
       `.execute(db);
-      if (sportCfg.custom) await attachGameStats(db, [{ id: g.id, game_type: g.game_type, participants }]);
-      const team1 = participants.filter((p) => p.team === 1);
-      const team2 = participants.filter((p) => p.team === 2);
+      if (sportCfg.custom) {
+        g.participants = participants;
+        await attachGameStats(db, [g]);
+      }
+      const { sides: [one, two], winner } = gameSides(g, participants, sportCfg);
+      const team1 = one.players;
+      const team2 = two.players;
       return {
         id: g.id,
         game_type: g.game_type,
@@ -91,9 +103,10 @@ async function leaguePreview(db, leagueId) {
         venue_name: g.venue_name,
         team1: team1.map((p) => ({ display_name: p.display_name, avatar_url: p.avatar_url })),
         team2: team2.map((p) => ({ display_name: p.display_name, avatar_url: p.avatar_url })),
-        score1: team1[0]?.score ?? null,
-        score2: team2[0]?.score ?? null,
-        winner_team: team1[0]?.is_winner ? 1 : team2[0]?.is_winner ? 2 : null,
+        score1: sportCfg.custom ? one.score : team1[0]?.score ?? null,
+        score2: sportCfg.custom ? two.score : team2[0]?.score ?? null,
+        winner_team: winner, // 0 = draw
+        ...(one.team_name ? { team1_name: one.team_name, team2_name: two.team_name } : {}),
         ...(sportCfg.custom ? { format_label: formatLabel(sportCfg, g.game_type) } : {}),
         // Free-for-all: one line per player, best finish first.
         ...(g.game_type === 'ffa' ? {

@@ -1,6 +1,6 @@
 # Game Creator Plan: add any game or sport from the site
 
-**Status:** Step 1 (engine + Cribbage) approved 2026-12-21 and built on `feat/game-engine-cribbage`. Steps 2 and 3 need their own go.
+**Status:** Step 1 (engine + Cribbage) live 2026-12-21. Step 2 approved 2026-12-22: 2a (formats) built on `feat/game-engine-formats`, 2b (the creator) next. Step 3 needs its own go.
 **Written:** 2026-12-21
 **Builds on:** `EUCHRE_PLAN.md`, `MULTISPORT_MERGE_PLAN.md`
 **Trunk:** `origin/main` @ `472fb4f` (PR #22). All work branches from `origin/main`.
@@ -107,7 +107,7 @@ A definition is **data, never code**. Rules and names are always shown as plain 
 ### 2.3 Ratings
 - **Two sides:** same Elo as today. The margin boost still runs from 1.0× to 1.5×, but the full boost is set per game. For Cribbage that is a 61-point win: a 31-point win is about 1.25× and a 5-point win about 1.04×.
 - **Free-for-all:** Cutthroat's "share of the finish" method, extended beyond three players. Three-player Cribbage uses Cutthroat's exact numbers. Tests will confirm that winning always beats finishing second.
-- **Ties:** each side scores half; no margin boost.
+- **Ties:** each side scores half; no margin boost. In standings a draw is half a win for win %, and 1 point (a win is 2).
 - **Win/loss only:** no margin boost.
 
 ### 2.4 The creator, step by step

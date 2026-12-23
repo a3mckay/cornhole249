@@ -12,6 +12,8 @@ import ShareButton from '../components/ShareButton';
 import { useLeaguePath, useLeague } from '../contexts/LeagueContext';
 import GameStatTiles from '../components/GameStatTiles';
 import { gameTypes, formatLabel, getSport, customGame } from '../sports';
+import { recordText, winPctOf } from '../lib/record';
+import { hasScores } from '../lib/gameScoring';
 
 const CONDITION_COLORS = { 'Clear': '#F59E0B', 'Partly Cloudy': '#6B7280', 'Rain': '#3B82F6', 'Overcast': '#9CA3AF', 'Drizzle': '#60A5FA', 'Heavy Rain': '#1D4ED8', 'Thunderstorm': '#7C3AED' };
 
@@ -205,7 +207,8 @@ export default function PlayerProfile() {
   if (loading || !player) return <div className="text-center py-20 font-ui" style={{ color: 'var(--color-text-secondary)' }}>Loading...</div>;
 
   const career = player.career || {};
-  const winPct = career.gp > 0 ? Math.round((career.wins / career.gp) * 100) : 0;
+  const winPct = winPctOf(career);
+  const showMargin = !customGame(sport) || hasScores(customGame(sport));
   const avatarSrc = avatarPreview || player.avatar_url;
 
   return (
@@ -240,10 +243,10 @@ export default function PlayerProfile() {
               </div>
             )}
             <div className="mt-2 font-ui text-sm" style={{ color: 'var(--color-text-secondary)' }}>
-              {career.wins}W–{career.losses}L · {winPct}% Win Rate · Elo {Math.round(player.elo_rating)}
+              {recordText(career)} · {winPct}% Win Rate · Elo {Math.round(player.elo_rating)}
             </div>
             <div className="mt-1 font-ui text-sm" style={{ color: 'var(--color-text-secondary)' }}>
-              Best streak: W{career.best_streak} · Worst: L{career.worst_streak} · +/-: {career.plus_minus > 0 ? '+' : ''}{career.plus_minus}
+              Best streak: W{career.best_streak} · Worst: L{career.worst_streak}{showMargin && ` · +/-: ${career.plus_minus > 0 ? '+' : ''}${career.plus_minus}`}
             </div>
             {player.handedness && (
               <div className="mt-1 font-ui text-sm" style={{ color: 'var(--color-text-secondary)' }}>
@@ -279,7 +282,7 @@ export default function PlayerProfile() {
               imageUrl={`/og/player/${player.id}.png?league=${encodeURIComponent(slug)}`}
               shareUrl={typeof window !== 'undefined' ? `${window.location.origin}${lp(`players/${player.id}`)}` : ''}
               title={`${player.display_name} — ${leagueName || 'Games249'}`}
-              text={`${career.wins}–${career.losses} all-time`}
+              text={`${career.wins}–${career.losses}${career.draws ? `–${career.draws}` : ''} all-time`}
               entityType="player"
             />
             {canEdit && (
@@ -462,7 +465,7 @@ export default function PlayerProfile() {
               {player.seasons.map((s) => (
                 <div key={s.season} className="p-2 rounded-xl text-center" style={{ background: 'rgba(0,0,0,0.04)' }}>
                   <div className="font-bold">{s.season}</div>
-                  <div>{s.wins}W {s.losses}L</div>
+                  <div>{recordText(s, ' ')}</div>
                   <div style={{ color: 'var(--color-text-secondary)' }}>{s.gp} GP</div>
                 </div>
               ))}
@@ -518,6 +521,7 @@ export default function PlayerProfile() {
                   <span style={{ color: 'var(--color-primary)' }}>{r.p1_wins}W</span>
                   <span style={{ color: 'var(--color-text-secondary)' }}>–</span>
                   <span style={{ color: 'var(--color-danger)' }}>{r.p2_wins}L</span>
+                  {r.draws > 0 && <span style={{ color: 'var(--color-draw)' }}>–{r.draws}D</span>}
                   <span className="ml-2 text-xs" style={{ color: 'var(--color-text-secondary)' }}>({r.total_games} games)</span>
                 </div>
               </div>

@@ -1,6 +1,7 @@
 const { getDb, sql } = require('../db');
 const { getSport, leagueSport, DEFAULT_SPORT } = require('./sports');
 const { playerStatTotals } = require('./storedGames');
+const { record } = require('./record');
 
 // Each definition may declare `appliesTo(sportConfig)`. Achievements that can't
 // happen in a sport are neither awarded nor listed there (no rain at an indoor
@@ -15,7 +16,7 @@ const ACHIEVEMENT_DEFS = [
   // Score-based sports only (pool earns it in race games, e.g. a 7–0 race).
   // Skunk sports (euchre) get 🦨 Skunk instead.
   { key: 'shutout',       label: 'Shutout',          description: 'Won a game where the opponent scored 0', icon: '🦾',
-    appliesTo: (sport) => ['points', 'racks'].includes(sport.scoreModel) && !sport.skunk && !sport.specials?.length },
+    appliesTo: (sport) => ['points', 'racks'].includes(sport.scoreModel) && sport.result !== 'low' && !sport.skunk && !sport.specials?.length },
   // Impossible in euchre (games are to 10), so not listed there.
   { key: 'comeback_kid',  label: 'Comeback Kid',     description: 'Won a game after trailing by 10+ points', icon: '💪',
     appliesTo: (sport) => sport.key !== 'euchre' && !sport.custom },
@@ -281,14 +282,13 @@ async function evaluateAchievements(gameId) {
 
 async function getUserWinRate(userId, leagueId, db) {
   const { rows } = await sql`
-    SELECT COUNT(*) as gp, SUM(gp.is_winner) as wins
+    SELECT COUNT(*) as gp, SUM(gp.is_winner) as wins, SUM(gp.is_draw) as draws
     FROM game_participants gp
     JOIN games g ON gp.game_id = g.id
     WHERE gp.user_id = ${userId} AND g.league_id = ${leagueId}
   `.execute(db);
-  const gp = parseInt(rows[0].gp) || 0;
-  const wins = parseInt(rows[0].wins) || 0;
-  return { gp, wins, rate: gp > 0 ? wins / gp : 0 };
+  const { gp, wins, draws } = record(rows[0]);
+  return { gp, wins, rate: gp > 0 ? (wins + draws / 2) / gp : 0 };
 }
 
 module.exports = { ACHIEVEMENT_DEFS, achievementsForSport, badgeDef, evaluateAchievements, awardAchievement, hasAchievement };

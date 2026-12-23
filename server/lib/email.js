@@ -14,7 +14,10 @@
  * console instead (safe for local dev without credentials).
  */
 
-const { sideScore } = require('./sideScore');
+const { sideScores } = require('./sideScore');
+
+// Team names and the like are typed by people, so never trust them as HTML.
+const escapeHtml = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const { google } = require('googleapis');
 
 const APP_URL = (process.env.APP_URL || 'http://localhost:5173').replace(/\/$/, '');
@@ -497,7 +500,7 @@ async function sendWeekendPassAnniversaryEmail({ to, userName, leagueName, leagu
 async function sendProAnnualRecapEmail({ to, userName, leagueName, leagueUrl, stats }) {
   const { totalGames = 0, topPlayer = null, totalPlayers = 0 } = stats || {};
   const topPlayerLine = topPlayer
-    ? `<li style="font-family:sans-serif">🏅 Best record: <strong>${topPlayer.name}</strong> (${topPlayer.wins}–${topPlayer.losses})</li>`
+    ? `<li style="font-family:sans-serif">🏅 Best record: <strong>${topPlayer.name}</strong> (${topPlayer.wins}–${topPlayer.losses}${topPlayer.draws ? `–${topPlayer.draws}` : ''})</li>`
     : '';
   await sendEmail({
     to,
@@ -589,8 +592,9 @@ async function sendDigestEmail({ to, name, userId, league, games, highlights, st
   // one "Players" table). Defaults keep the original 1v1 / 2v2 email.
   const labels = { first: '1v1', firstType: null, second: '2v2', secondType: '2v2', ...(standingsLabels || {}) };
   // Accent links/buttons in the league's sport colour (cornhole = the original green).
-  const { getSport } = require('./sports');
-  const accent = getSport(league.sport).accent.primary;
+  const { leagueSport } = require('./sports');
+  const cfg = leagueSport(league);
+  const accent = cfg.accent.primary;
   const { makeUnsubscribeToken } = require('../routes/digest');
   const token     = makeUnsubscribeToken(userId);
   const unsubUrl  = `${APP_URL}/unsubscribe?uid=${userId}&token=${token}`;
@@ -610,34 +614,49 @@ async function sendDigestEmail({ to, name, userId, league, games, highlights, st
   function gameRow(game) {
     const t1 = game.teams[1] || [];
     const t2 = game.teams[2] || [];
-    if (!t1.length || !t2.length) return '';
+    // Named teams can log a result without saying who played.
+    const named = game.team1_name && game.team2_name;
+    if ((!t1.length || !t2.length) && !named) return '';
+    const hasScores = cfg.scoreModel !== 'result';
     if (game.game_type === 'ffa') {
-      const rest = t2.map((p) => `${playerLabel([p])} <span style="color:#a06040;font-weight:700">${p.score}</span>`).join(', ');
+      const mark = (p) => (hasScores ? p.score : ['', '1st', '2nd', '3rd'][p.placement] || `${p.placement}th`);
+      const rest = t2.map((p) => `${playerLabel([p])} <span style="color:#a06040;font-weight:700">${mark(p)}</span>`).join(', ');
       return `
       <tr>
         <td style="padding:8px 0;border-bottom:1px solid #e8e0d0;font-family:sans-serif;font-size:14px;color:#3c2a1e">
           <strong>${playerLabel(t1)}</strong>
-          <span style="color:${accent};font-weight:700">${t1[0].score}</span>, ${rest}
+          <span style="color:${accent};font-weight:700">${mark(t1[0])}</span>, ${rest}
         </td>
         <td style="padding:8px 0;border-bottom:1px solid #e8e0d0;font-family:sans-serif;font-size:12px;color:#888;white-space:nowrap;text-align:right">
           ${fmtDate(game.played_at)}
         </td>
       </tr>`;
     }
-    const score1 = sideScore(t1);
-    const score2 = sideScore(t2);
-    const [winTeam, winScore, loseTeam, loseScore] =
-      score1 >= score2
-        ? [t1, score1, t2, score2]
-        : [t2, score2, t1, score1];
+    const [score1, score2] = sideScores(game, [...t1.map((p) => ({ ...p, team: 1 })), ...t2.map((p) => ({ ...p, team: 2 }))], cfg) || [];
+    const secondWon = game.winner != null ? game.winner === 2 : score2 > score1;
+    const drawn = game.winner === 0;
+    const name1 = named ? escapeHtml(game.team1_name) : playerLabel(t1);
+    const name2 = named ? escapeHtml(game.team2_name) : playerLabel(t2);
+    const [winName, winScore, loseName, loseScore] = secondWon ? [name2, score2, name1, score1] : [name1, score1, name2, score2];
+    if (!hasScores) {
+      return `
+      <tr>
+        <td style="padding:8px 0;border-bottom:1px solid #e8e0d0;font-family:sans-serif;font-size:14px;color:#3c2a1e">
+          <strong>${winName}</strong> <span style="color:#888">${drawn ? 'drew with' : 'beat'}</span> ${loseName}
+        </td>
+        <td style="padding:8px 0;border-bottom:1px solid #e8e0d0;font-family:sans-serif;font-size:12px;color:#888;white-space:nowrap;text-align:right">
+          ${fmtDate(game.played_at)}
+        </td>
+      </tr>`;
+    }
     return `
       <tr>
         <td style="padding:8px 0;border-bottom:1px solid #e8e0d0;font-family:sans-serif;font-size:14px;color:#3c2a1e">
-          <strong>${playerLabel(winTeam)}</strong>
+          ${drawn ? winName : `<strong>${winName}</strong>`}
           <span style="color:${accent};font-weight:700;margin:0 6px">${winScore}</span>
           <span style="color:#888">&#8211;</span>
           <span style="color:#a06040;font-weight:700;margin:0 6px">${loseScore}</span>
-          ${playerLabel(loseTeam)}
+          ${loseName}
         </td>
         <td style="padding:8px 0;border-bottom:1px solid #e8e0d0;font-family:sans-serif;font-size:12px;color:#888;white-space:nowrap;text-align:right">
           ${fmtDate(game.played_at)}
@@ -649,9 +668,10 @@ async function sendDigestEmail({ to, name, userId, league, games, highlights, st
     return `
       <tr>
         <td style="padding:6px 8px;font-family:sans-serif;font-size:13px;color:#888;text-align:center">${s.rank}</td>
-        <td style="padding:6px 8px;font-family:sans-serif;font-size:14px;color:#3c2a1e;font-weight:${s.rank === 1 ? '700' : '400'}">${s.name}</td>
+        <td style="padding:6px 8px;font-family:sans-serif;font-size:14px;color:#3c2a1e;font-weight:${s.rank === 1 ? '700' : '400'}">${escapeHtml(s.name)}</td>
         <td style="padding:6px 8px;font-family:sans-serif;font-size:14px;color:${accent};font-weight:600;text-align:center">${s.wins}</td>
-        <td style="padding:6px 8px;font-family:sans-serif;font-size:14px;color:#a06040;text-align:center">${s.losses}</td>
+        <td style="padding:6px 8px;font-family:sans-serif;font-size:14px;color:#a06040;text-align:center">${s.losses}</td>${cfg.scoring?.ties ? `
+        <td style="padding:6px 8px;font-family:sans-serif;font-size:14px;color:#888;text-align:center">${s.draws || 0}</td>` : ''}
         <td style="padding:6px 8px;font-family:sans-serif;font-size:13px;color:#888;text-align:center">${s.win_pct}%</td>
       </tr>`;
   }
@@ -662,9 +682,9 @@ async function sendDigestEmail({ to, name, userId, league, games, highlights, st
       <table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse">
         <tr style="background:#f5efe0">
           <th style="padding:6px 8px;font-family:sans-serif;font-size:11px;color:#888;font-weight:600;text-align:center">#</th>
-          <th style="padding:6px 8px;font-family:sans-serif;font-size:11px;color:#888;font-weight:600;text-align:left">Player</th>
+          <th style="padding:6px 8px;font-family:sans-serif;font-size:11px;color:#888;font-weight:600;text-align:left">${rows[0].team_id ? 'Team' : 'Player'}</th>
           <th style="padding:6px 8px;font-family:sans-serif;font-size:11px;color:#888;font-weight:600;text-align:center">W</th>
-          <th style="padding:6px 8px;font-family:sans-serif;font-size:11px;color:#888;font-weight:600;text-align:center">L</th>
+          <th style="padding:6px 8px;font-family:sans-serif;font-size:11px;color:#888;font-weight:600;text-align:center">L</th>${cfg.scoring?.ties ? '<th style="padding:6px 8px;font-family:sans-serif;font-size:11px;color:#888;font-weight:600;text-align:center">D</th>' : ''}
           <th style="padding:6px 8px;font-family:sans-serif;font-size:11px;color:#888;font-weight:600;text-align:center">Win%</th>
         </tr>
         ${rows.map(standingRow).join('')}
@@ -692,7 +712,7 @@ async function sendDigestEmail({ to, name, userId, league, games, highlights, st
   }
 
   if (biggestMargin && biggestMargin.margin >= 5) {
-    const winName = playerLabel(biggestMargin.winners);
+    const winName = biggestMargin.winnerTeam ? escapeHtml(biggestMargin.winnerTeam) : playerLabel(biggestMargin.winners);
     highlightRows += `
       <tr>
         <td style="padding:8px 0;border-bottom:1px solid #e8e0d0;font-family:sans-serif;font-size:14px;color:#3c2a1e">

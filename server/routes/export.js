@@ -11,8 +11,9 @@ const express = require('express');
 const router = express.Router();
 const { getDb, sql } = require('../db');
 const { leagueSport, formatLabel } = require('../lib/sports');
+const { gameSides } = require('../lib/gameSides');
 const { playerStatTotals, attachGameStats } = require('../lib/storedGames');
-const { specialsInGame } = require('../lib/gameDefs');
+const { specialsInGame, pluralName } = require('../lib/gameDefs');
 
 // ── CSV helpers ──────────────────────────────────────────────────────────────
 
@@ -38,6 +39,12 @@ function sendCSV(res, filename, csv) {
   res.send(csv);
 }
 
+/** How this league's tables read: which way is good, and whether draws happen. */
+function tableOptions(req) {
+  const cfg = leagueSport(req.league);
+  return { low: cfg.result === 'low', drawColumn: cfg.scoring?.ties ? [{ key: 'draws', label: 'D' }] : [] };
+}
+
 /**
  * Extra columns for a stored game: one per special result and per stat.
  * Returns { columns, valuesFor(user_id) }; empty for the built-in sports.
@@ -48,9 +55,9 @@ async function statColumns(req) {
   const totals = await playerStatTotals(getDb(), req.leagueId);
   const columns = [
     ...cfg.allSpecials.flatMap((s) => [
-      { key: s.key, label: `${s.name}s given` }, { key: `${s.key}:against`, label: `${s.name}s taken` },
+      { key: s.key, label: `${pluralName(s.name)} given` }, { key: `${s.key}:against`, label: `${pluralName(s.name)} taken` },
     ]),
-    ...cfg.stats.map((s) => ({ key: s.key, label: `${s.name}s` })),
+    ...cfg.stats.map((s) => ({ key: s.key, label: pluralName(s.name) })),
   ];
   return {
     columns,
@@ -63,21 +70,23 @@ async function statColumns(req) {
 router.get('/standings', async (req, res) => {
   try {
     const db = getDb();
+    const { low, drawColumn } = tableOptions(req);
     const { rows } = await sql`
       SELECT
         u.id                                                        AS user_id,
         u.display_name                                              AS name,
         COUNT(*) FILTER (WHERE gp.is_winner = 1)                        AS wins,
-        COUNT(*) FILTER (WHERE gp.is_winner = 0)                    AS losses,
+        COUNT(*) FILTER (WHERE gp.is_winner = 0 AND gp.is_draw = 0) AS losses,
+        SUM(gp.is_draw)                                             AS draws,
         COUNT(*)                                                     AS games,
-        ROUND(100.0 * COUNT(*) FILTER (WHERE gp.is_winner = 1)
+        ROUND(100.0 * (COUNT(*) FILTER (WHERE gp.is_winner = 1) + SUM(gp.is_draw) / 2.0)
               / NULLIF(COUNT(*), 0), 1)                             AS win_pct,
-        ROUND(AVG(gp.score - opp.opp_score), 1)                    AS avg_diff
+        ROUND(AVG(${low ? sql`opp.opp_score - gp.score` : sql`gp.score - opp.opp_score`}), 1)                    AS avg_diff
       FROM game_participants gp
       JOIN games g  ON gp.game_id = g.id AND g.league_id = ${req.leagueId}
       JOIN users u  ON gp.user_id  = u.id
       JOIN (
-        SELECT game_id, team, MAX(score) AS opp_score
+        SELECT game_id, team, ${low ? sql`MIN(score)` : sql`MAX(score)`} AS opp_score
         FROM game_participants GROUP BY game_id, team
       ) opp ON opp.game_id = gp.game_id AND opp.team != gp.team
       GROUP BY u.id, u.display_name
@@ -91,6 +100,7 @@ router.get('/standings', async (req, res) => {
       name:     r.name,
       wins:     parseInt(r.wins),
       losses:   parseInt(r.losses),
+      draws:    parseInt(r.draws) || 0,
       games:    parseInt(r.games),
       win_pct:  r.win_pct != null ? `${r.win_pct}%` : '0%',
       avg_diff: r.avg_diff != null ? parseFloat(r.avg_diff).toFixed(1) : '0.0',
@@ -101,6 +111,7 @@ router.get('/standings', async (req, res) => {
       { key: 'name',     label: 'Name' },
       { key: 'wins',     label: 'W' },
       { key: 'losses',   label: 'L' },
+      ...drawColumn,
       { key: 'games',    label: 'GP' },
       { key: 'win_pct',  label: 'Win%' },
       { key: 'avg_diff', label: 'Avg +/-' },
@@ -119,14 +130,14 @@ router.get('/games', async (req, res) => {
 
     const [{ rows: games }, { rows: participants }] = await Promise.all([
       sql`
-        SELECT g.id, g.played_at, g.game_type, v.name AS venue_name
+        SELECT g.*, v.name AS venue_name
         FROM games g
         LEFT JOIN venues v ON g.venue_id = v.id
         WHERE g.league_id = ${req.leagueId}
         ORDER BY g.played_at DESC
       `.execute(db),
       sql`
-        SELECT gp.id, gp.game_id, gp.user_id, gp.team, gp.score, gp.placement, gp.is_winner, u.display_name
+        SELECT gp.id, gp.game_id, gp.user_id, gp.team, gp.score, gp.placement, gp.is_winner, gp.is_draw, u.display_name
         FROM game_participants gp
         JOIN users u ON gp.user_id = u.id
         JOIN games g  ON gp.game_id = g.id AND g.league_id = ${req.leagueId}
@@ -141,33 +152,36 @@ router.get('/games', async (req, res) => {
     if (cfg.custom) await attachGameStats(db, games);
 
     const data = games.map((g) => {
-      // Teammates each carry the team's score, so one row speaks for the side.
       // In a free-for-all, side 2 is everyone else, best finish first.
-      const side = (team) => {
-        const members = g.participants.filter((p) => p.team === team);
-        const each = g.game_type === 'ffa';
-        return {
-          name: members.map((p) => p.display_name).join(each ? ' / ' : ' & '),
-          score: each ? members.map((p) => p.score).join(' / ') : (members[0]?.score ?? ''),
-          won: members.some((p) => p.is_winner),
-        };
-      };
-      const [one, two] = [side(1), side(2)];
+      const { sides: [one, two], winner } = gameSides(g, g.participants, cfg);
+      if (g.game_type === 'ffa') {
+        for (const side of [one, two]) {
+          side.name = side.players.map((p) => p.display_name).join(' / ');
+          side.score = cfg.scoreModel === 'result' ? null : side.players.map((p) => p.score).join(' / ');
+        }
+      }
+      // Who played, when the team columns already hold the teams' names.
+      const lineups = [one, two].filter((x) => x.team_name && x.players.length)
+        .map((x) => `${x.team_name}: ${x.players.map((p) => p.display_name).join(', ')}`);
       return {
         date:    new Date(g.played_at).toLocaleDateString('en-CA'),
         format:  cfg.custom || g.game_type === 'cutthroat' ? formatLabel(cfg, g.game_type) : g.game_type,
         team1:   one.name,
-        score1:  one.score,
-        score2:  two.score,
+        score1:  one.score ?? '',
+        score2:  two.score ?? '',
         team2:   two.name,
         venue:   g.venue_name || '',
-        winner:  one.won ? one.name : two.won ? two.name : '',
+        winner:  winner === 1 ? one.name : winner === 2 ? two.name : winner === 0 ? 'Draw' : '',
         notes:   cfg.custom
           ? [
+            ...lineups,
             ...specialsInGame(cfg, g.participants).map((s) => `${s.special.name}: ${s.players.map((p) => p.display_name).join(', ')}`),
             ...cfg.stats.flatMap((stat) => g.participants
               .filter((p) => p.stats?.[stat.key])
               .map((p) => `${stat.name}: ${p.display_name}${stat.kind === 'tick' ? '' : ` ${p.stats[stat.key]}`}`)),
+            ...[one, two].flatMap((side, i) => cfg.stats
+              .filter((stat) => g.team_stats?.[i + 1][stat.key])
+              .map((stat) => `${stat.name}: ${side.name}${stat.kind === 'tick' ? '' : ` ${g.team_stats[i + 1][stat.key]}`}`)),
           ].join('; ')
           : '',
       };
@@ -194,6 +208,7 @@ router.get('/games', async (req, res) => {
 router.get('/players', async (req, res) => {
   try {
     const db = getDb();
+    const { drawColumn } = tableOptions(req);
     const { rows } = await sql`
       SELECT
         u.display_name                                              AS name,
@@ -201,7 +216,8 @@ router.get('/players', async (req, res) => {
         lm.role,
         lm.joined_at,
         COUNT(*) FILTER (WHERE gp.is_winner = 1)                        AS wins,
-        COUNT(*) FILTER (WHERE gp.is_winner = 0)                AS losses
+        COUNT(*) FILTER (WHERE gp.is_winner = 0 AND gp.is_draw = 0) AS losses,
+        SUM(gp.is_draw)                                         AS draws
       FROM league_memberships lm
       JOIN users u ON lm.user_id = u.id
       LEFT JOIN game_participants gp ON gp.user_id = u.id
@@ -214,6 +230,8 @@ router.get('/players', async (req, res) => {
     const data = rows.map((r) => {
       const w = parseInt(r.wins) || 0;
       const l = parseInt(r.losses) || 0;
+      const d = parseInt(r.draws) || 0;
+      const played = w + l + d;
       return {
         name:     r.name,
         email:    r.email || '',
@@ -221,7 +239,8 @@ router.get('/players', async (req, res) => {
         joined:   new Date(r.joined_at).toLocaleDateString('en-CA'),
         wins:     w,
         losses:   l,
-        win_pct:  w + l > 0 ? `${Math.round(100 * w / (w + l))}%` : 'N/A',
+        draws:    d,
+        win_pct:  played > 0 ? `${Math.round((100 * (w + d / 2)) / played)}%` : 'N/A',
       };
     });
 
@@ -232,6 +251,7 @@ router.get('/players', async (req, res) => {
       { key: 'joined',  label: 'Joined' },
       { key: 'wins',    label: 'W' },
       { key: 'losses',  label: 'L' },
+      ...drawColumn,
       { key: 'win_pct', label: 'Win%' },
     ]));
   } catch (e) {
@@ -244,21 +264,23 @@ router.get('/players', async (req, res) => {
 router.get('/stats', async (req, res) => {
   try {
     const db = getDb();
+    const { low, drawColumn } = tableOptions(req);
     const { rows } = await sql`
       SELECT
         u.id                                                        AS user_id,
         u.display_name                                              AS name,
         COUNT(*) FILTER (WHERE gp.is_winner = 1)                        AS wins,
-        COUNT(*) FILTER (WHERE gp.is_winner = 0)                    AS losses,
+        COUNT(*) FILTER (WHERE gp.is_winner = 0 AND gp.is_draw = 0) AS losses,
+        SUM(gp.is_draw)                                             AS draws,
         COUNT(*)                                                     AS games,
-        ROUND(100.0 * COUNT(*) FILTER (WHERE gp.is_winner = 1)
+        ROUND(100.0 * (COUNT(*) FILTER (WHERE gp.is_winner = 1) + SUM(gp.is_draw) / 2.0)
               / NULLIF(COUNT(*), 0), 1)                             AS win_pct,
-        ROUND(AVG(gp.score - opp.opp_score), 1)                    AS avg_diff
+        ROUND(AVG(${low ? sql`opp.opp_score - gp.score` : sql`gp.score - opp.opp_score`}), 1)                    AS avg_diff
       FROM game_participants gp
       JOIN games g  ON gp.game_id = g.id AND g.league_id = ${req.leagueId}
       JOIN users u  ON gp.user_id  = u.id
       JOIN (
-        SELECT game_id, team, MAX(score) AS opp_score
+        SELECT game_id, team, ${low ? sql`MIN(score)` : sql`MAX(score)`} AS opp_score
         FROM game_participants GROUP BY game_id, team
       ) opp ON opp.game_id = gp.game_id AND opp.team != gp.team
       GROUP BY u.id, u.display_name
@@ -271,6 +293,7 @@ router.get('/stats', async (req, res) => {
       name:     r.name,
       wins:     parseInt(r.wins),
       losses:   parseInt(r.losses),
+      draws:    parseInt(r.draws) || 0,
       games:    parseInt(r.games),
       win_pct:  r.win_pct != null ? `${r.win_pct}%` : '0%',
       avg_diff: r.avg_diff != null ? parseFloat(r.avg_diff).toFixed(1) : '0.0',
@@ -280,6 +303,7 @@ router.get('/stats', async (req, res) => {
       { key: 'name',     label: 'Name' },
       { key: 'wins',     label: 'W' },
       { key: 'losses',   label: 'L' },
+      ...drawColumn,
       { key: 'games',    label: 'GP' },
       { key: 'win_pct',  label: 'Win%' },
       { key: 'avg_diff', label: 'Avg +/-' },

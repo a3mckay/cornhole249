@@ -347,6 +347,7 @@ mountLeague('venues',       venuesRouter);
 mountLeague('users',        usersRouter);
 mountLeague('achievements', achievementsRouter);
 mountLeague('trash-talk',   trashTalkRouter);
+mountLeague('teams',        require('./routes/teams')); // named teams + rosters
 mountLeague('tournaments',  tournamentsRouterL); // POST (create) gated inside the router
 
 // Comments are mounted at /api/l/:slug/games/:id/comments
@@ -811,7 +812,8 @@ app.use(errorHandler);
               JOIN league_memberships lm ON lm.league_id = l.id AND lm.role = 'owner'
               JOIN users u ON u.id = lm.user_id
               WHERE l.plan = 'pro'
-                AND l.stripe_subscription_started_at IS NOT NULL
+                -- Not on the day someone first subscribes, which matches the date check too
+                AND l.stripe_subscription_started_at < NOW() - INTERVAL '360 days'
                 AND (l.pro_recap_sent_year IS NULL OR l.pro_recap_sent_year < ${thisYear})
                 AND TO_CHAR(l.stripe_subscription_started_at, 'MM-DD')
                     BETWEEN TO_CHAR(NOW() - INTERVAL '1 day', 'MM-DD')
@@ -830,8 +832,9 @@ app.use(errorHandler);
 
                 const { rows: playerStats } = await sql`
                   SELECT u2.display_name AS name,
-                         SUM(CASE WHEN gp.is_winner THEN 1 ELSE 0 END) AS wins,
-                         SUM(CASE WHEN NOT gp.is_winner THEN 1 ELSE 0 END) AS losses
+                         SUM(gp.is_winner) AS wins,
+                         SUM(gp.is_draw) AS draws,
+                         COUNT(*) - SUM(gp.is_winner) - SUM(gp.is_draw) AS losses
                   FROM game_participants gp
                   JOIN games g ON g.id = gp.game_id
                   JOIN users u2 ON u2.id = gp.user_id
@@ -861,6 +864,7 @@ app.use(errorHandler);
                       name: playerStats[0].name,
                       wins: Number(playerStats[0].wins),
                       losses: Number(playerStats[0].losses),
+                      draws: Number(playerStats[0].draws),
                     } : null,
                   },
                 });

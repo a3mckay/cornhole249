@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { standingsApi } from '../api';
 import { useLeaguePath } from '../contexts/LeagueContext';
+import { pluralName } from '../lib/gameScoring';
 
 /** Stats page card for a stored game: who leads each special result and stat. */
 export default function GameStatLeaders({ cfg, season, type }) {
@@ -40,7 +41,7 @@ export default function GameStatLeaders({ cfg, season, type }) {
               background: board.key === b.key ? 'var(--color-primary)' : 'var(--color-surface)',
               color: board.key === b.key ? '#fff' : 'var(--color-text-secondary)',
             }}>
-            {b.emoji} {b.name}s
+            {b.emoji} {pluralName(b.name)}
           </button>
         ))}
       </div>

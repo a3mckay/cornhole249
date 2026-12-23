@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { useLeaguePath } from '../contexts/LeagueContext';
 
 export default function TeamCard({ team }) {
-  const { players, gp, wins, losses, win_pct } = team;
+  const { players, gp, wins, losses, draws, win_pct } = team;
   const [p1, p2] = [...(players || [])].sort((a, b) => a.user_id - b.user_id);
   const lp = useLeaguePath();
   // League-scoped (a bare /teams/… path bounced non-cornhole leagues back to Cornhole249).
@@ -50,7 +50,7 @@ export default function TeamCard({ team }) {
 
         {/* Stats */}
         {gp > 0 ? (
-          <div className="mt-3 grid grid-cols-3 gap-1 text-center">
+          <div className={`mt-3 grid ${draws ? 'grid-cols-4' : 'grid-cols-3'} gap-1 text-center`}>
             <div>
               <div className="font-display text-lg" style={{ color: 'var(--color-primary)' }}>{wins}</div>
               <div className="text-xs font-ui" style={{ color: 'var(--color-text-secondary)' }}>W</div>
@@ -59,6 +59,12 @@ export default function TeamCard({ team }) {
               <div className="font-display text-lg" style={{ color: 'var(--color-danger)' }}>{losses}</div>
               <div className="text-xs font-ui" style={{ color: 'var(--color-text-secondary)' }}>L</div>
             </div>
+            {draws > 0 && (
+              <div>
+                <div className="font-display text-lg" style={{ color: 'var(--color-draw)' }}>{draws}</div>
+                <div className="text-xs font-ui" style={{ color: 'var(--color-text-secondary)' }}>D</div>
+              </div>
+            )}
             <div>
               <div className="font-display text-lg" style={{ color: 'var(--color-secondary)' }}>{win_pct}%</div>
               <div className="text-xs font-ui" style={{ color: 'var(--color-text-secondary)' }}>Win%</div>

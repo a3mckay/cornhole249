@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { gamesApi, venuesApi, usersApi } from '../api';
+import { Link, useNavigate } from 'react-router-dom';
+import { gamesApi, venuesApi, usersApi, teamsApi } from '../api';
 import { useAuth } from '../hooks/useAuth';
 import { useLeague, useLeaguePath } from '../contexts/LeagueContext';
 import { capture } from '../lib/analytics';
@@ -66,6 +66,12 @@ export default function GameNew({ onAchievement }) {
   // with its score, and the result worked out from the scores.
   const game = customGame(sport);
   const [sides, setSides] = useState([]);
+  // The league's named teams, for games that use them. null = still loading.
+  const [leagueTeams, setLeagueTeams] = useState(null);
+  const namedTeams = !!game?.team?.named;
+  useEffect(() => {
+    if (namedTeams) teamsApi.list().then(setLeagueTeams).catch(() => setLeagueTeams([]));
+  }, [namedTeams]);
 
   // Formats this sport plays (cornhole: 1v1/2v2; a partners-only sport: 2v2).
   const formats = gameTypes(sport);
@@ -363,13 +369,12 @@ export default function GameNew({ onAchievement }) {
       <div className="card">
         {/* First choice: a single game (this flow) or a best-of-N match. Picking
             match hands off to the match setup — keeps one "Log a Game" entry. */}
-        {step === 1 && (
+        {step === 1 && (!game || game.formats.length > 0) && (
           <div className="flex gap-2 mb-5">
             <div className="flex-1 p-3 rounded-xl border-2 text-center" style={{ borderColor: 'var(--color-primary)', background: 'color-mix(in srgb, var(--color-primary) 8%, transparent)' }}>
               <div className="font-display text-base" style={{ color: 'var(--color-text-primary)' }}>🎯 Single game</div>
               <div className="text-xs font-ui" style={{ color: 'var(--color-text-secondary)' }}>Log one result</div>
             </div>
-            {(!game || game.formats.length > 0) && (
             <button
               type="button"
               onClick={() => navigate(lp('matches/new'))}
@@ -379,7 +384,6 @@ export default function GameNew({ onAchievement }) {
               <div className="font-display text-base">🏆 Best of # →</div>
               <div className="text-xs font-ui" style={{ color: 'var(--color-text-secondary)' }}>Log a series</div>
             </button>
-            )}
           </div>
         )}
 
@@ -534,6 +538,13 @@ export default function GameNew({ onAchievement }) {
               </div>
             )}
 
+            {game && gameType === 'team' && namedTeams && leagueTeams?.length < 2 && (
+              <div className="mb-4 p-3 rounded-xl text-sm font-ui" style={{ background: 'color-mix(in srgb, var(--color-primary) 7%, transparent)', border: '1px solid color-mix(in srgb, var(--color-primary) 20%, transparent)', color: 'var(--color-text-secondary)' }}>
+                This league needs at least two teams before you can log a team game.{' '}
+                <Link to={lp('teams')} className="font-semibold underline" style={{ color: 'var(--color-primary)' }}>Go to Teams</Link>
+              </div>
+            )}
+
             {game && (
               <StoredScoreEntry
                 cfg={game}
@@ -541,6 +552,8 @@ export default function GameNew({ onAchievement }) {
                 sides={sides}
                 onChange={setSides}
                 nameOf={(id) => players.find((p) => p.id === id)?.display_name}
+                teams={leagueTeams || []}
+                roster={players}
                 renderPicker={(i, m) => (
                   <PlayerSelect
                     players={players}

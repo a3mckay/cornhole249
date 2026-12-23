@@ -57,7 +57,7 @@ async function memberLeagueIds(db, userId) {
 async function houseRows(db, leagueIds) {
   if (!leagueIds.length) return [];
   const { rows } = await sql`
-    SELECT gp.game_id, g.league_id, l.sport, gp.user_id, gp.team, gp.is_winner
+    SELECT gp.game_id, g.league_id, l.sport, gp.user_id, gp.team, gp.is_winner, gp.is_draw
     FROM game_participants gp
     JOIN games g ON g.id = gp.game_id
     JOIN leagues l ON l.id = g.league_id

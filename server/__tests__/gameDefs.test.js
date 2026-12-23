@@ -2,27 +2,41 @@
 // settings, scoring and ratings. Pure, so no database here.
 const {
   validateDefinition, resolveDefinition, cleanSettings, scoreGame, placesFor, specialsFor, marginMultiplier, specialsInGame,
+  judge,
 } = require('../lib/gameDefs');
 const { ffaShares, recalculateAllElos } = require('../lib/elo');
 const cribbage = require('../lib/games/cribbage');
 const { cases } = require('./shared/scoringCases.json');
+const testGames = require('./shared/testGames.json');
 
 const ALL = { formats: ['1v1', '2v2', 'ffa'] };
 const edit = (change) => { const d = JSON.parse(JSON.stringify(cribbage)); change(d); return d; };
-const players = (type, scores) => {
-  if (type === '2v2') return [1, 2].flatMap((team) => [0, 1].map((n) => ({ user_id: team * 10 + n, team, score: scores[team - 1] })));
-  return scores.map((score, i) => ({ user_id: i + 1, team: i + 1, score }));
+const cfgOf = (key, settings) => resolveDefinition(key ? testGames[key] : cribbage, key ? settings : { ...ALL, ...settings });
+// One entry per side: { score }, { place } or { rounds }.
+const players = (type, sides) => {
+  const size = { '1v1': 1, '2v2': 2, team: 3, ffa: 1 }[type];
+  return sides.flatMap((side, i) => Array.from({ length: size }, (_, n) => ({ user_id: (i + 1) * 10 + n, team: i + 1, ...side })));
 };
+const sidesOf = (c) => (c.rounds ? c.rounds.map((r) => ({ rounds: r.map((n) => n ?? undefined) }))
+  : c.given ? c.given.map((place) => ({ place: place ?? undefined }))
+    : c.scores.map((score) => ({ score: score ?? undefined })));
 
 describe('scoring', () => {
   test.each(cases.map((c) => [c.name, c]))('%s', (_name, c) => {
-    const cfg = resolveDefinition(cribbage, { ...ALL, ...c.settings });
-    const scores = c.scores.map((s) => (s === null ? undefined : s));
-    const result = scoreGame(cfg, { game_type: c.type, players: players(c.type, scores) });
+    const cfg = cfgOf(c.game, c.settings);
+    const result = scoreGame(cfg, { game_type: c.type, players: players(c.type, sidesOf(c)) });
     if (c.error) { expect(result.error).toBe(c.error); return; }
     expect(result.error).toBeUndefined();
-    expect(placesFor(scores)).toEqual(c.places);
-    expect(scores.map((s, i) => (c.places[i] === 1 ? [] : specialsFor(cfg, s).map((x) => x.key)))).toEqual(c.specials);
+    const verdict = judge(cfg, c.type, sidesOf(c));
+    expect(verdict.places).toEqual(c.places);
+    expect(verdict.draw).toBe(!!c.draw);
+    const totals = c.totals || c.scores || verdict.scores;
+    expect(verdict.scores).toEqual(totals);
+    expect(totals.map((s, i) => (c.places[i] === 1 ? [] : specialsFor(cfg, s).map((x) => x.key)))).toEqual(c.specials);
+    // Nobody both wins and draws, and somebody always did one or the other.
+    const top = result.rows.filter((r) => r.is_winner || r.is_draw);
+    expect(top.length).toBeGreaterThan(0);
+    expect(top.every((r) => r.is_draw === (c.draw ? 1 : 0) && r.is_winner === (c.draw ? 0 : 1))).toBe(true);
   });
 
   test('three players: winner on side 1, the rest on side 2 with places, best first', () => {

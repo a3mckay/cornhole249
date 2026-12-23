@@ -68,6 +68,7 @@ const Players       = lazyWithReload(() => import('./pages/Players'));
 const PlayerProfile = lazyWithReload(() => import('./pages/PlayerProfile'));
 const Teams         = lazyWithReload(() => import('./pages/Teams'));
 const TeamProfile   = lazyWithReload(() => import('./pages/TeamProfile'));
+const NamedTeam     = lazyWithReload(() => import('./pages/NamedTeam'));
 const Stats         = lazyWithReload(() => import('./pages/Stats'));
 const Tournaments   = lazyWithReload(() => import('./pages/Tournaments'));
 const Odds          = lazyWithReload(() => import('./pages/Odds'));
@@ -252,6 +253,7 @@ export default function App() {
               <Route path="/players" element={<PageWrapper><Players /></PageWrapper>} />
               <Route path="/players/:id" element={<PageWrapper><PlayerProfile /></PageWrapper>} />
               <Route path="/teams" element={<PageWrapper><Teams /></PageWrapper>} />
+              <Route path="/teams/:id" element={<PageWrapper><NamedTeam /></PageWrapper>} />
               <Route path="/teams/:p1/:p2" element={<PageWrapper><TeamProfile /></PageWrapper>} />
               <Route path="/stats" element={<PageWrapper><Stats /></PageWrapper>} />
               <Route path="/tournaments" element={<PageWrapper><Tournaments /></PageWrapper>} />
@@ -277,6 +279,7 @@ export default function App() {
               <Route path="players" element={<PageWrapper><Players /></PageWrapper>} />
               <Route path="players/:id" element={<PageWrapper><PlayerProfile /></PageWrapper>} />
               <Route path="teams" element={<PageWrapper><Teams /></PageWrapper>} />
+              <Route path="teams/:id" element={<PageWrapper><NamedTeam /></PageWrapper>} />
               <Route path="teams/:p1/:p2" element={<PageWrapper><TeamProfile /></PageWrapper>} />
               <Route path="stats" element={<PageWrapper><Stats /></PageWrapper>} />
               <Route path="tournaments" element={<PageWrapper><Tournaments /></PageWrapper>} />

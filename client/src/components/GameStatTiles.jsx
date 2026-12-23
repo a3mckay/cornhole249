@@ -1,5 +1,5 @@
 import React from 'react';
-import { placeLabel } from '../lib/gameScoring';
+import { placeLabel, pluralName } from '../lib/gameScoring';
 
 /**
  * A player's special results and extra stats in a stored game (Cribbage:
@@ -8,10 +8,10 @@ import { placeLabel } from '../lib/gameScoring';
 export default function GameStatTiles({ cfg, stats, places = [] }) {
   const tiles = [
     ...cfg.specials.flatMap((s) => [
-      { icon: s.emoji, label: `${s.name}s given`, value: stats[s.key] || 0 },
-      { icon: '😵', label: `${s.name}s taken`, value: stats[`${s.key}:against`] || 0 },
+      { icon: s.emoji, label: `${pluralName(s.name)} given`, value: stats[s.key] || 0 },
+      { icon: '😵', label: `${pluralName(s.name)} taken`, value: stats[`${s.key}:against`] || 0 },
     ]),
-    ...cfg.stats.map((s) => ({ icon: s.emoji, label: `${s.name}s`, value: stats[s.key] || 0 })),
+    ...cfg.stats.map((s) => ({ icon: s.emoji, label: pluralName(s.name), value: stats[s.key] || 0 })),
   ];
   if (!tiles.length && !places.length) return null;
   return (

@@ -2,7 +2,8 @@ import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { standingsApi, achievementsApi, usersApi } from '../api';
 import { useLeaguePath, useLeague } from '../contexts/LeagueContext';
-import { standingsViews, formatLabel, sportFormats, customGame } from '../sports';
+import { standingsViews, formatLabel, sportFormats, customGame, hasNamedTeams } from '../sports';
+import { recordText } from '../lib/record';
 
 function AchievementModal({ leader, onClose }) {
   if (!leader) return null;
@@ -95,6 +96,7 @@ const BOARD_API = {
   '2v2': (params) => standingsApi.twoVtwo(params),
   ffa: (params) => standingsApi.ffa(params),
   players: (params) => standingsApi.players(params),
+  team: (params) => standingsApi.players({ ...params, type: 'team' }),
 };
 
 export default function HallOfFame() {
@@ -106,7 +108,9 @@ export default function HallOfFame() {
   const views = game
     ? standingsViews(sport).filter((v) => v !== 'players' || game.gameTypes.length === 1)
     : [standingsViews(sport)[0], '2v2'];
-  const viewsKey = views.join(',');
+  const named = hasNamedTeams(sport);
+  const boardOf = (v) => (v === 'team' && named ? standingsApi.teams : BOARD_API[v]);
+  const viewsKey = `${views.join(',')}${named ? ':named' : ''}`;
   // The format suffix only helps when the sport has more than one format.
   const multiFormat = game ? views.length > 1 : sportFormats(sport).length > 1;
   const pairLabel = formatLabel(sport, '2v2');
@@ -120,7 +124,7 @@ export default function HallOfFame() {
     async function load() {
       const [users, ...seasonData] = await Promise.all([
         usersApi.list(),
-        ...SEASONS.flatMap((year) => views.map((v) => BOARD_API[v]({ season: year }))),
+        ...SEASONS.flatMap((year) => views.map((v) => boardOf(v)({ season: year }))),
       ]);
 
       // Champions: { year: { '1v1': top row, '2v2': top pair } }
@@ -134,7 +138,7 @@ export default function HallOfFame() {
         const best = arr[0][key];
         return arr.filter((r) => r[key] === best);
       };
-      const allTime = await Promise.all(views.map((v) => BOARD_API[v]({})));
+      const allTime = await Promise.all(views.map((v) => boardOf(v)({})));
       setGoats(Object.fromEntries(views.map((v, i) => {
         const rows = allTime[i];
         return [v, {
@@ -161,6 +165,17 @@ export default function HallOfFame() {
 
   const PlayerChamp = ({ player }) => {
     if (!player) return <div className="text-sm font-ui" style={{ color: 'var(--color-text-secondary)' }}>No data</div>;
+    if (player.team_id) {
+      return (
+        <Link to={lp(`teams/${player.team_id}`)} className="flex items-center gap-3 hover:opacity-80">
+          <div className="min-w-0">
+            <div className="font-display text-lg leading-tight break-words" style={{ color: 'var(--color-text-primary)' }}>{player.name}</div>
+            <div className="text-xs font-ui" style={{ color: 'var(--color-text-secondary)' }}>{recordText(player)} · {player.win_pct}%</div>
+          </div>
+          <span className="ml-auto text-2xl">👑</span>
+        </Link>
+      );
+    }
     return (
       <Link to={lp(`players/${player.user_id}`)} className="flex items-center gap-3 hover:opacity-80">
         <img src={player.avatar_url} alt={player.display_name} className="w-10 h-10 rounded-full border-2"
@@ -169,7 +184,7 @@ export default function HallOfFame() {
         <div>
           <div className="font-display text-lg" style={{ color: 'var(--color-text-primary)' }}>{player.display_name}</div>
           <div className="text-xs font-ui" style={{ color: 'var(--color-text-secondary)' }}>
-            {player.wins}W–{player.losses}L · {player.win_pct}%
+            {recordText(player)} · {player.win_pct}%
           </div>
         </div>
         <span className="ml-auto text-2xl">👑</span>
@@ -195,7 +210,7 @@ export default function HallOfFame() {
             {team.players.map((p) => p.display_name).join(' & ')}
           </div>
           <div className="text-xs font-ui" style={{ color: 'var(--color-text-secondary)' }}>
-            {team.wins}W–{team.losses}L · {team.win_pct}%{multiFormat ? ` · ${pairLabel}` : ''}
+            {recordText(team)} · {team.win_pct}%{multiFormat ? ` · ${pairLabel}` : ''}
           </div>
         </div>
         <span className="ml-auto text-2xl">👑</span>
@@ -226,6 +241,11 @@ export default function HallOfFame() {
                 <div className="font-display text-sm leading-tight" style={{ color: 'var(--color-text-primary)' }}>
                   {d.players.map((p) => p.display_name).join(' & ')}
                 </div>
+                {i === 0 && <div className="font-display text-2xl mt-1" style={{ color: 'var(--color-secondary)' }}>{format(d[stat])}</div>}
+              </Link>
+            ) : d.team_id ? (
+              <Link key={i} to={lp(`teams/${d.team_id}`)} className="hover:opacity-80 block">
+                <div className="font-display text-lg break-words" style={{ color: 'var(--color-text-primary)' }}>{d.name}</div>
                 {i === 0 && <div className="font-display text-2xl mt-1" style={{ color: 'var(--color-secondary)' }}>{format(d[stat])}</div>}
               </Link>
             ) : (
