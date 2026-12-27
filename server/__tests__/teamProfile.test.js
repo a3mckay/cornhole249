@@ -162,9 +162,22 @@ describe('matchup odds', () => {
 
     const corn = await odds(a, CORN, [1, 2], [3, 4]);
     expect(corn.h2h_games).toBe(3);
-    expect(corn.explanation).toContain('Based on 3 head-to-head matchups');
-    expect(corn.explanation).toContain('Alice & Bob has won 2 of those meetings');
+    expect(corn.explanation).toContain('In 3 head-to-head games, Alice & Bob have won 2.');
     expect((await odds(a, CORN, [1, 3], [2, 4])).h2h_games).toBe(1);
     expect((await odds(a, EU, [1, 2], [3, 4])).h2h_games).toBe(1);
+  });
+
+  test('the explanation names the favourite and credits the percentage to Elo', async () => {
+    const a = await agentAs(1);
+    for (let i = 0; i < 3; i++) await a.post(`${CORN}/games`).send(doubles([1, 2], [3, 4], 21, 15)).expect(201);
+    const explain = async (e1, e2) => {
+      rawTestDb.prepare('UPDATE users SET elo_rating = CASE WHEN id <= 2 THEN ? ELSE ? END').run(e1, e2);
+      return (await odds(a, CORN, [1, 2], [3, 4])).explanation;
+    };
+    const record = ' In 3 head-to-head games, Alice & Bob have won 3.';
+
+    expect(await explain(1037, 1020)).toBe(`Alice & Bob have a 52% chance to win based on current Elo ratings (1037 vs 1020).${record}`);
+    expect(await explain(1000, 1100)).toBe(`Carol & Dave have a 64% chance to win based on current Elo ratings (1100 vs 1000).${record}`);
+    expect(await explain(1000, 1000)).toBe(`An even matchup based on current Elo ratings (1000 vs 1000).${record}`);
   });
 });

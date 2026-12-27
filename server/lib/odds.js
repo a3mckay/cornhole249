@@ -75,15 +75,22 @@ async function calculateOdds(team1Ids, team2Ids, sport = DEFAULT_SPORT) {
   const t1Name = team1Players.map((p) => p.display_name).join(' & ');
   const t2Name = team2Players.map((p) => p.display_name).join(' & ');
 
+  // The percentages come from Elo alone, so the head-to-head record is its own
+  // sentence, and it is the favourite who gets named.
+  const elo1 = Math.round(avgElo1), elo2 = Math.round(avgElo2);
+  const has = (ids) => (ids.length > 1 ? 'have' : 'has');
   let explanation;
-  if (h2hGames >= 3) {
-    explanation = `Based on ${h2hGames} head-to-head matchups, ${t1Name} holds a ${team1_pct}% edge (Elo: ${Math.round(avgElo1)} vs ${Math.round(avgElo2)}). ${t1Name} has won ${team1Wins} of those meetings.`;
-  } else if (confidence === 'Estimated') {
-    explanation = `Limited data available. Using Elo ratings as best estimate (${Math.round(avgElo1)} vs ${Math.round(avgElo2)}).`;
+  if (confidence === 'Estimated') {
+    explanation = `Limited data available. Using Elo ratings as best estimate (${elo1} vs ${elo2}).`;
+  } else if (team1_pct === 50) {
+    explanation = `An even matchup based on current Elo ratings (${elo1} vs ${elo2}).`;
+  } else if (team1_pct > 50) {
+    explanation = `${t1Name} ${has(team1Ids)} a ${team1_pct}% chance to win based on current Elo ratings (${elo1} vs ${elo2}).`;
   } else {
-    const stronger = team1_pct >= 50 ? t1Name : t2Name;
-    const pct = Math.max(team1_pct, team2_pct);
-    explanation = `${stronger} has a ${pct}% edge based on current Elo ratings (${Math.round(avgElo1)} vs ${Math.round(avgElo2)}).`;
+    explanation = `${t2Name} ${has(team2Ids)} a ${team2_pct}% chance to win based on current Elo ratings (${elo2} vs ${elo1}).`;
+  }
+  if (h2hGames >= 3) {
+    explanation += ` In ${h2hGames} head-to-head games, ${t1Name} ${has(team1Ids)} won ${team1Wins}.`;
   }
 
   return {

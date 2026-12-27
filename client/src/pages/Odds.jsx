@@ -113,7 +113,7 @@ export default function Odds() {
         Matchup Odds
       </h1>
       <p className="font-ui mb-6" style={{ color: 'var(--color-text-secondary)' }}>
-        Calculate predicted win probability for any matchup based on Elo ratings and head-to-head history.
+        Calculate predicted win probability for any matchup based on Elo ratings, plus the head-to-head record.
       </p>
 
       <div className="card">
