@@ -6,7 +6,7 @@ const { calculateOdds, calculateCutthroatOdds } = require('../lib/odds');
 // POST /api/odds
 router.post('/', async (req, res) => {
   try {
-    const { team1, team2, type } = req.body;
+    const { team1, team2, type, variant } = req.body;
     if (!team1 || !team2 || !Array.isArray(team1) || !Array.isArray(team2)) {
       return res.status(400).json({ error: 'team1 and team2 arrays required' });
     }
@@ -27,7 +27,12 @@ router.post('/', async (req, res) => {
       return res.status(400).json({ error: `This league doesn't play that ${cfg.displayName} format` });
     }
 
-    const result = await calculateOdds(team1, team2, req.league?.sport);
+    // Pool: which game it is. Cutthroat has its own three-way odds above.
+    if (cfg.variantLabels && variant && (variant === 'cutthroat' || !Object.hasOwn(cfg.variantLabels, variant))) {
+      return res.status(400).json({ error: 'Invalid game variant' });
+    }
+
+    const result = await calculateOdds(team1, team2, req.league?.sport, variant);
     res.json(result);
   } catch (e) {
     res.status(500).json({ error: e.message });

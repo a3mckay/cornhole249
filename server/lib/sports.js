@@ -91,6 +91,7 @@ const SPORTS = {
     scoringRules: false,
     raceToTarget: true,
     variants: ['eight_ball', 'nine_ball', 'cutthroat', 'straight_pool'],
+    variantLabels: { eight_ball: '8-Ball', nine_ball: '9-Ball', cutthroat: 'Cutthroat', straight_pool: 'Straight Pool' },
     marginFn(winnerRow, loserRow, game) {
       const variant = game && game.game_variant;
       // Cutthroat: pure win/loss, no margin.

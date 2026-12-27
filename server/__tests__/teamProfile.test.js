@@ -180,4 +180,47 @@ describe('matchup odds', () => {
     expect(await explain(1000, 1100)).toBe(`Carol & Dave have a 64% chance to win based on current Elo ratings (1100 vs 1000).${record}`);
     expect(await explain(1000, 1000)).toBe(`An even matchup based on current Elo ratings (1000 vs 1000).${record}`);
   });
+
+  test('pool: each game has its own odds; singles and doubles share', async () => {
+    const a = await agentAs(1);
+    const log = async (body) => expect((await a.post(`${POOL}/games`).send(body)).status).toBe(201);
+    const ask = async (body) => (await a.post(`${POOL}/odds`).send(body)).body;
+    const duo = { type: '2v2', team1: [1, 2], team2: [3, 4] };
+    const eight = async () => [
+      await ask({ ...duo, variant: 'eight_ball' }),
+      await ask({ type: '1v1', team1: [1], team2: [3], variant: 'eight_ball' }),
+      await ask({ type: '1v1', team1: [1], team2: [5], variant: 'eight_ball' }),
+    ];
+    const trio = () => ask({ type: 'cutthroat', team1: [5], team2: [1, 3] });
+    const elo = async () => (await a.get(`${POOL}/users/1`)).body.elo_rating;
+
+    for (let i = 0; i < 3; i++) await log(doubles([1, 2], [3, 4], 1, 0, { game_variant: 'eight_ball', balls_remaining: 3 }));
+    const [before, eloBefore] = [await eight(), await elo()];
+    expect(before[0]).toMatchObject({ h2h_games: 3, confidence: 'Low' });
+    expect(before[0].explanation).toContain('based on 8-Ball Elo ratings');
+    expect(before[1].team1_pct).toBeGreaterThan(50); // doubles results carry into singles
+    expect(await ask(duo)).toEqual(before[0]); // 8-ball unless told otherwise
+    expect((await trio()).players.map((p) => p.elo)).toEqual([1000, 1000, 1000]);
+
+    // Enough lopsided results elsewhere to swing the ratings and earn "High".
+    for (const [w, l1, l2] of [[3, 1, 2], [4, 1, 2], [5, 1, 3], [4, 5, 1]]) {
+      for (let i = 0; i < 4; i++) {
+        await log({ game_type: 'cutthroat', game_variant: 'cutthroat', team1: [{ user_id: w }], team2: [{ user_id: l1 }, { user_id: l2 }] });
+      }
+    }
+    const cutthroat = await trio();
+    expect(cutthroat).toMatchObject({ confidence: 'Medium' }); // Carol and Erin have 8 each
+    for (let i = 0; i < 4; i++) await log(doubles([3, 4], [1, 2], 7, 1, { game_variant: 'nine_ball' }));
+
+    expect(await elo()).toBeLessThan(eloBefore); // the overall pool rating still counts them all
+    expect(await eight()).toEqual(before);
+    expect(await trio()).toEqual(cutthroat);
+    const nine = await ask({ ...duo, variant: 'nine_ball' });
+    expect(nine).toMatchObject({ h2h_games: 4 });
+    expect(nine.explanation).toMatch(/^Carol & Dave have .* based on 9-Ball Elo ratings .* Alice & Bob have won 0\.$/);
+
+    for (const variant of ['cutthroat', 'toString']) {
+      expect((await a.post(`${POOL}/odds`).send({ ...duo, variant })).status).toBe(400);
+    }
+  });
 });

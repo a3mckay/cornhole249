@@ -44,7 +44,7 @@ export default function GameDetail() {
       // Fetch retroactive odds
       const team1 = g.participants.filter((p) => p.team === 1).map((p) => p.user_id);
       const team2 = g.participants.filter((p) => p.team === 2).map((p) => p.user_id);
-      oddsApi.calculate({ type: g.game_type, team1, team2 })
+      oddsApi.calculate({ type: g.game_type, team1, team2, ...(g.game_variant && g.game_type !== 'cutthroat' ? { variant: g.game_variant } : {}) })
         .then(setOdds)
         .catch(() => {});
     }).catch(() => navigate(lp('games'))).finally(() => setLoading(false));

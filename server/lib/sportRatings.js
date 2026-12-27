@@ -9,7 +9,7 @@
 
 const { sql } = require('../db');
 const { DEFAULT_SPORT, isStoredSport } = require('./sports');
-const { recalculateAllElosBySport } = require('./elo');
+const { recalculateAllElos, recalculateAllElosBySport } = require('./elo');
 const { idList } = require('./gameHydration');
 
 /**
@@ -58,6 +58,31 @@ async function getSportRating(db, userId, sport) {
     SELECT rating FROM user_sport_ratings WHERE user_id = ${userId} AND sport = ${sport}
   `.execute(db);
   return rows[0]?.rating ?? null;
+}
+
+/** Which pool game was played (alias `g`). Ones logged without saying are 8-ball. */
+const sqlVariant = sql`CASE WHEN g.game_type = 'cutthroat' THEN 'cutthroat' ELSE COALESCE(g.game_variant, 'eight_ball') END`;
+
+/**
+ * Ratings from one pool game's official results alone, for its odds: how someone
+ * does at cutthroat says nothing about them at 8-ball. Singles and doubles of the
+ * same game share a rating. The saved rating (standings, profiles) counts them all.
+ * Returns `{ elos: { userId: rating }, played: { userId: games } }`.
+ */
+async function variantRatings(db, sport, variant) {
+  const which = sql`l.sport = ${sport} AND ${sqlVariant} = ${variant} AND (g.status = 'official' OR g.status IS NULL)`;
+  const { rows: games } = await sql`
+    SELECT g.* FROM games g JOIN leagues l ON l.id = g.league_id
+    WHERE ${which} ORDER BY g.played_at ASC
+  `.execute(db);
+  const { rows: participants } = await sql`
+    SELECT gp.* FROM game_participants gp
+    JOIN games g ON g.id = gp.game_id JOIN leagues l ON l.id = g.league_id
+    WHERE ${which}
+  `.execute(db);
+  const played = {};
+  for (const p of participants) played[p.user_id] = (played[p.user_id] || 0) + 1;
+  return { elos: recalculateAllElos(games, participants, () => sport), played };
 }
 
 // ── SQL builder helpers for sport-aware leaderboard reads ────────────────────
@@ -182,7 +207,7 @@ async function deleteGames(db, gameIds) {
 }
 
 module.exports = {
-  upsertSportRating, persistSportRatings, getSportRating, recomputeAllSportRatings,
+  upsertSportRating, persistSportRatings, getSportRating, sqlVariant, variantRatings, recomputeAllSportRatings,
   replayOfficialGames, deleteGames,
   eloExpr, eloJoin, eloGroup, applySportElo,
 };

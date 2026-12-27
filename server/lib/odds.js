@@ -1,16 +1,18 @@
 const { winProbability, expectedScore } = require('./elo');
 const { getDb, sql } = require('../db');
-const { DEFAULT_SPORT, isStoredSport } = require('./sports');
-const { getSportRating } = require('./sportRatings');
+const { DEFAULT_SPORT, getSport, isStoredSport } = require('./sports');
+const { getSportRating, sqlVariant, variantRatings } = require('./sportRatings');
 
 /**
  * Calculate matchup odds between two teams.
  * team1Ids, team2Ids: arrays of user IDs
  * sport: optional league sport — non-cornhole uses per-sport ELO (WS-E); cornhole
  *        (default/omitted) keeps using users.elo_rating, so it's unchanged.
+ * variant: for pool, which game it is (8-ball unless told otherwise). Ratings,
+ *        confidence and head-to-head then come from that game's results alone.
  * Returns { team1_pct, team2_pct, confidence, method, explanation }
  */
-async function calculateOdds(team1Ids, team2Ids, sport = DEFAULT_SPORT) {
+async function calculateOdds(team1Ids, team2Ids, sport = DEFAULT_SPORT, variant = null) {
   const db = getDb();
 
   // Get current Elo for each player
@@ -28,9 +30,15 @@ async function calculateOdds(team1Ids, team2Ids, sport = DEFAULT_SPORT) {
         .execute()
     : [];
 
+  const labels = getSport(sport).variantLabels;
+  const pool = labels ? { variant: variant || 'eight_ball' } : null;
+  if (pool) Object.assign(pool, await variantRatings(db, sport, pool.variant));
+
   // Swap in per-sport ratings for non-cornhole leagues (cornhole's elo_rating
   // mirror is authoritative, so we skip the lookups and stay byte-identical).
-  if (sport && sport !== DEFAULT_SPORT) {
+  if (pool) {
+    for (const p of [...team1Players, ...team2Players]) p.elo_rating = pool.elos[p.id] ?? 1000;
+  } else if (sport && sport !== DEFAULT_SPORT) {
     for (const p of [...team1Players, ...team2Players]) {
       const r = await getSportRating(db, p.id, sport);
       if (r != null) p.elo_rating = r;
@@ -49,13 +57,10 @@ async function calculateOdds(team1Ids, team2Ids, sport = DEFAULT_SPORT) {
   const avgElo1 = team1Players.reduce((s, p) => s + p.elo_rating, 0) / team1Players.length;
   const avgElo2 = team2Players.reduce((s, p) => s + p.elo_rating, 0) / team2Players.length;
 
-  const { total: h2hGames, team1Wins } = await getMeetings(team1Ids, team2Ids, sport || DEFAULT_SPORT, db);
+  const { total: h2hGames, team1Wins } = await getMeetings(team1Ids, team2Ids, sport || DEFAULT_SPORT, db, pool?.variant);
 
   // Game counts for confidence calculation
-  const getCount = async (userId) => {
-    const { rows } = await sql`SELECT COUNT(*) as c FROM game_participants WHERE user_id = ${userId}`.execute(db);
-    return parseInt(rows[0].c);
-  };
+  const getCount = async (userId) => (pool ? pool.played[userId] || 0 : getGameCount(userId, db));
 
   const counts1 = await Promise.all(team1Players.map((p) => getCount(p.id)));
   const counts2 = await Promise.all(team2Players.map((p) => getCount(p.id)));
@@ -79,15 +84,16 @@ async function calculateOdds(team1Ids, team2Ids, sport = DEFAULT_SPORT) {
   // sentence, and it is the favourite who gets named.
   const elo1 = Math.round(avgElo1), elo2 = Math.round(avgElo2);
   const has = (ids) => (ids.length > 1 ? 'have' : 'has');
+  const basis = pool ? `${labels[pool.variant]} Elo ratings` : 'current Elo ratings';
   let explanation;
   if (confidence === 'Estimated') {
     explanation = `Limited data available. Using Elo ratings as best estimate (${elo1} vs ${elo2}).`;
   } else if (team1_pct === 50) {
-    explanation = `An even matchup based on current Elo ratings (${elo1} vs ${elo2}).`;
+    explanation = `An even matchup based on ${basis} (${elo1} vs ${elo2}).`;
   } else if (team1_pct > 50) {
-    explanation = `${t1Name} ${has(team1Ids)} a ${team1_pct}% chance to win based on current Elo ratings (${elo1} vs ${elo2}).`;
+    explanation = `${t1Name} ${has(team1Ids)} a ${team1_pct}% chance to win based on ${basis} (${elo1} vs ${elo2}).`;
   } else {
-    explanation = `${t2Name} ${has(team2Ids)} a ${team2_pct}% chance to win based on current Elo ratings (${elo2} vs ${elo1}).`;
+    explanation = `${t2Name} ${has(team2Ids)} a ${team2_pct}% chance to win based on ${basis} (${elo2} vs ${elo1}).`;
   }
   if (h2hGames >= 3) {
     explanation += ` In ${h2hGames} head-to-head games, ${t1Name} ${has(team1Ids)} won ${team1Wins}.`;
@@ -122,7 +128,11 @@ async function calculateCutthroatOdds(playerIds, sport = DEFAULT_SPORT) {
         .execute()
     : [];
 
-  if (sport && sport !== DEFAULT_SPORT) {
+  // Pool's three-ways are rated on cutthroat results alone.
+  const own = getSport(sport).variantLabels ? await variantRatings(db, sport, 'cutthroat') : null;
+  if (own) {
+    for (const p of players) p.elo_rating = own.elos[p.id] ?? 1000;
+  } else if (sport && sport !== DEFAULT_SPORT) {
     for (const p of players) {
       const r = await getSportRating(db, p.id, sport);
       if (r != null) p.elo_rating = r;
@@ -155,7 +165,7 @@ async function calculateCutthroatOdds(playerIds, sport = DEFAULT_SPORT) {
   floored.sort((a, b) => b.frac - a.frac);
   for (let i = 0; i < floored.length && remainder > 0; i++, remainder--) floored[i].pct += 1;
 
-  const counts = await Promise.all(players.map((p) => getGameCount(p.id, db)));
+  const counts = await Promise.all(players.map((p) => (own ? own.played[p.id] || 0 : getGameCount(p.id, db))));
   const minGames = Math.min(...counts);
   let confidence;
   if (minGames >= 10) confidence = 'High';
@@ -175,7 +185,7 @@ async function calculateCutthroatOdds(playerIds, sport = DEFAULT_SPORT) {
   const fav = ordered[0];
   const explanation = confidence === 'Estimated'
     ? `Limited data — three-way odds estimated from current Elo ratings.`
-    : `${fav.display_name} is the favourite at ${fav.pct}% in this three-way, based on current Elo ratings.`;
+    : `${fav.display_name} is the favourite at ${fav.pct}% in this three-way, based on ${own ? 'Cutthroat' : 'current'} Elo ratings.`;
 
   return { cutthroat: true, players: ordered, confidence, method: 'elo', explanation };
 }
@@ -189,7 +199,7 @@ async function getGameCount(userId, db) {
  * Games of one sport where these exact two sides played each other. The same
  * players split into different partnerships is a different matchup.
  */
-async function getMeetings(team1Ids, team2Ids, sport, db) {
+async function getMeetings(team1Ids, team2Ids, sport, db, variant = null) {
   const ids = [...new Set([...team1Ids, ...team2Ids])];
   const { rows } = await sql`
     SELECT gp.game_id, gp.user_id, gp.team, gp.is_winner
@@ -197,6 +207,7 @@ async function getMeetings(team1Ids, team2Ids, sport, db) {
     JOIN games g ON g.id = gp.game_id
     JOIN leagues l ON l.id = g.league_id
     WHERE l.sport = ${sport} AND g.game_type IN ('1v1', '2v2')
+      ${variant ? sql`AND ${sqlVariant} = ${variant}` : sql``}
       AND gp.user_id IN (${sql.join(ids.map((id) => sql`${id}`), sql`, `)})
   `.execute(db);
 
