@@ -6,7 +6,7 @@ import UpgradeModal from '../components/UpgradeModal';
 import { useLeague, useLeaguePath } from '../contexts/LeagueContext';
 import GameStatLeaders from '../components/GameStatLeaders';
 import { recordText } from '../lib/record';
-import { sportFormats, gameTypes, formatLabel, getSport, customGame } from '../sports';
+import { sportFormats, recordTypes, formatLabel, getSport, customGame } from '../sports';
 
 const CURRENT_YEAR = new Date().getFullYear();
 
@@ -36,13 +36,13 @@ export default function Stats() {
   // Format toggles follow the sport: a partners-only sport has one format, so
   // its All/1v1/2v2 filter and the rivalries toggle disappear.
   // `formats` is everything the league logs; rivalries need two sides.
-  const formats = gameTypes(sport);
+  const formats = recordTypes(sport);
   const rivalFormats = sportFormats(sport);
   const multiFormat = formats.length > 1;
   const game = customGame(sport);
   const [showUpgrade, setShowUpgrade] = useState(false);
   const [seasonMode, setSeasonMode] = useState('current'); // 'current' | 'alltime'
-  const [gameType, setGameType] = useState('all'); // 'all' | '1v1' | '2v2' — filters Rankings + Streaks
+  const [gameType, setGameType] = useState('all'); // 'all' or one of `formats` — filters Rankings + Streaks
   const [performers, setPerformers] = useState(null);
   const [streaks, setStreaks] = useState([]);
   const [pointDiff, setPointDiff] = useState([]);

@@ -208,7 +208,7 @@ export function gameTypes(key) {
   return getSport(key).gameTypes || sportFormats(key);
 }
 
-/** Every kind of game a player's record can be narrowed to: adds pool's cutthroat. */
+/** Every kind of game that records and lists can be narrowed to: adds pool's cutthroat. */
 export function recordTypes(key) {
   return [...gameTypes(key), ...(getSport(key).variantFormats || [])];
 }

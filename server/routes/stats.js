@@ -13,11 +13,12 @@ const isIndoorLeague = (req) => getSport(req.league?.sport || DEFAULT_SPORT).out
 const { eloExpr, eloJoin, applySportElo } = require('../lib/sportRatings');
 const { idList, usersById } = require('../lib/gameHydration');
 
-// SQL fragment restricting to a single game_type ('1v1' | '2v2' | 'team' | 'ffa'); empty for any
+// SQL fragment restricting to a single game_type ('1v1' | '2v2' | 'cutthroat' | 'team' | 'ffa'); empty for any
 // other value (e.g. 'all' or undefined) so all game types are included.
 function gameTypeCond(type) {
   if (type === '1v1') return sql`AND g.game_type = '1v1'`;
   if (type === '2v2') return sql`AND g.game_type = '2v2'`;
+  if (type === 'cutthroat') return sql`AND g.game_type = 'cutthroat'`;
   if (type === 'ffa') return sql`AND g.game_type = 'ffa'`;
   if (type === 'team') return sql`AND g.game_type = 'team'`;
   return sql``;
