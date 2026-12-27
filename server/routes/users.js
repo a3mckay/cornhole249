@@ -51,10 +51,11 @@ router.get('/:id', async (req, res) => {
     // but only on the league-scoped /api/l/:slug/users/:id path. The legacy global
     // /api/users/:id stays all-leagues (req.leagueId is just the default 1 there).
     const leagueId = req.baseUrl.startsWith('/api/l/') ? req.leagueId : null;
-    const { type } = req.query; // '1v1' | '2v2' | undefined (all)
+    const { type } = req.query; // a game_type, or undefined (all)
     const leagueCond = leagueId ? sql`AND g.league_id = ${leagueId}` : sql``;
     const typeCond = type === '1v1' ? sql`AND g.game_type = '1v1'`
       : type === '2v2' ? sql`AND g.game_type = '2v2'`
+      : type === 'cutthroat' ? sql`AND g.game_type = 'cutthroat'`
       : type === 'ffa' ? sql`AND g.game_type = 'ffa'`
       : type === 'team' ? sql`AND g.game_type = 'team'`
       : sql``;

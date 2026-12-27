@@ -91,6 +91,21 @@ describe('Player profile league scoping', () => {
   });
 });
 
+describe('Cutthroat filter', () => {
+  test('?type=cutthroat narrows both the career record and the win% history', async () => {
+    rawTestDb.prepare(`INSERT INTO leagues (id, slug, name, sport, is_public, plan) VALUES (3, 'pool249', 'Pool249', 'pool', 1, 'pro')`).run();
+    [['1v1', 1], ['cutthroat', 0], ['2v2', 1], ['cutthroat', 1]].forEach(([game_type, is_winner]) => {
+      addParticipant(addGame({ league_id: 3, game_type }), 1, { is_winner });
+    });
+
+    const { career, seasons } = (await request(app).get('/api/l/pool249/users/1?type=cutthroat')).body;
+    expect(career).toMatchObject({ gp: 2, wins: 1, losses: 1 });
+    expect(seasons).toMatchObject([{ season: 2026, gp: 2 }]);
+    const history = (await request(app).get('/api/l/pool249/standings/history/1?type=cutthroat')).body;
+    expect(history.map((h) => h.cumulative_win_pct)).toEqual([0, 50]);
+  });
+});
+
 describe('Stats endpoints honor game-type filter', () => {
   test('performers ?type=2v2 only counts 2v2 games', async () => {
     const res = await request(app).get('/api/l/cornhole249/stats/performers?type=2v2');
