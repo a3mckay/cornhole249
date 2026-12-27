@@ -146,3 +146,25 @@ describe('team page', () => {
     expect((await request(app).get(`${CORN}/standings/team/1/99`)).status).toBe(404);
   });
 });
+
+describe('matchup odds', () => {
+  const odds = async (agent, base, team1, team2) => (await agent.post(`${base}/odds`).send({ type: '2v2', team1, team2 })).body;
+
+  test('head-to-head counts only games between these two partnerships, in this sport', async () => {
+    const a = await agentAs(1);
+    const play = async (base, ...args) => expect((await a.post(`${base}/games`).send(doubles(...args))).status).toBe(201);
+    await play(CORN, [1, 2], [3, 4], 21, 15);
+    await play(CORN, [4, 3], [2, 1], 12, 21); // sides and seats swapped, same matchup
+    await play(CORN, [1, 2], [3, 4], 10, 21);
+    await play(CORN, [1, 3], [2, 4], 21, 10); // same four players, different partners
+    await play(CORN, [1, 4], [2, 3], 21, 10);
+    await play(EU, [1, 2], [3, 4], 10, 5); // another sport
+
+    const corn = await odds(a, CORN, [1, 2], [3, 4]);
+    expect(corn.h2h_games).toBe(3);
+    expect(corn.explanation).toContain('Based on 3 head-to-head matchups');
+    expect(corn.explanation).toContain('Alice & Bob has won 2 of those meetings');
+    expect((await odds(a, CORN, [1, 3], [2, 4])).h2h_games).toBe(1);
+    expect((await odds(a, EU, [1, 2], [3, 4])).h2h_games).toBe(1);
+  });
+});

@@ -49,10 +49,7 @@ async function calculateOdds(team1Ids, team2Ids, sport = DEFAULT_SPORT) {
   const avgElo1 = team1Players.reduce((s, p) => s + p.elo_rating, 0) / team1Players.length;
   const avgElo2 = team2Players.reduce((s, p) => s + p.elo_rating, 0) / team2Players.length;
 
-  // Games built on the site count only their own meetings, on opposite sides.
-  const stored = isStoredSport(sport);
-  const meetings = stored ? await storedMeetings(team1Ids, team2Ids, sport, db) : null;
-  const h2hGames = stored ? meetings.total : await getH2HGames(team1Ids, team2Ids, db);
+  const { total: h2hGames, team1Wins } = await getMeetings(team1Ids, team2Ids, sport || DEFAULT_SPORT, db);
 
   // Game counts for confidence calculation
   const getCount = async (userId) => {
@@ -80,7 +77,6 @@ async function calculateOdds(team1Ids, team2Ids, sport = DEFAULT_SPORT) {
 
   let explanation;
   if (h2hGames >= 3) {
-    const { team1Wins } = meetings || await getH2HRecord(team1Ids, team2Ids, db);
     explanation = `Based on ${h2hGames} head-to-head matchups, ${t1Name} holds a ${team1_pct}% edge (Elo: ${Math.round(avgElo1)} vs ${Math.round(avgElo2)}). ${t1Name} has won ${team1Wins} of those meetings.`;
   } else if (confidence === 'Estimated') {
     explanation = `Limited data available. Using Elo ratings as best estimate (${Math.round(avgElo1)} vs ${Math.round(avgElo2)}).`;
@@ -182,8 +178,11 @@ async function getGameCount(userId, db) {
   return parseInt(rows[0].c);
 }
 
-/** Games of one stored sport where these exact two sides played each other. */
-async function storedMeetings(team1Ids, team2Ids, sport, db) {
+/**
+ * Games of one sport where these exact two sides played each other. The same
+ * players split into different partnerships is a different matchup.
+ */
+async function getMeetings(team1Ids, team2Ids, sport, db) {
   const ids = [...new Set([...team1Ids, ...team2Ids])];
   const { rows } = await sql`
     SELECT gp.game_id, gp.user_id, gp.team, gp.is_winner
@@ -209,49 +208,6 @@ async function storedMeetings(team1Ids, team2Ids, sport, db) {
     if (seats.some((s) => s.team === a && s.is_winner)) team1Wins++;
   }
   return { total, team1Wins };
-}
-
-async function getH2HGames(team1Ids, team2Ids, db) {
-  const allIds = [...new Set([...team1Ids, ...team2Ids])];
-  if (allIds.length < 2) return 0;
-
-  const { rows } = await sql`
-    SELECT game_id
-    FROM game_participants
-    WHERE user_id IN (${sql.join(allIds.map((id) => sql`${id}`), sql`, `)})
-    GROUP BY game_id
-    HAVING COUNT(DISTINCT user_id) >= ${allIds.length}
-  `.execute(db);
-
-  return rows.length;
-}
-
-async function getH2HRecord(team1Ids, team2Ids, db) {
-  const allIds = [...new Set([...team1Ids, ...team2Ids])];
-
-  const { rows: games } = await sql`
-    SELECT game_id
-    FROM game_participants
-    WHERE user_id IN (${sql.join(allIds.map((id) => sql`${id}`), sql`, `)})
-    GROUP BY game_id
-    HAVING COUNT(DISTINCT user_id) >= ${allIds.length}
-  `.execute(db);
-
-  let team1Wins = 0, team2Wins = 0;
-
-  for (const g of games) {
-    const winner = await db
-      .selectFrom('game_participants')
-      .select(['user_id'])
-      .where('game_id', '=', g.game_id)
-      .where('is_winner', '=', 1)
-      .executeTakeFirst();
-    if (!winner) continue;
-    if (team1Ids.includes(winner.user_id)) team1Wins++;
-    else if (team2Ids.includes(winner.user_id)) team2Wins++;
-  }
-
-  return { team1Wins, team2Wins, total: games.length };
 }
 
 module.exports = { calculateOdds, calculateCutthroatOdds };
