@@ -11,7 +11,7 @@ import GameCard from '../components/GameCard';
 import ShareButton from '../components/ShareButton';
 import { useLeaguePath, useLeague } from '../contexts/LeagueContext';
 import GameStatTiles from '../components/GameStatTiles';
-import { gameTypes, formatLabel, getSport, customGame } from '../sports';
+import { recordTypes, formatLabel, getSport, customGame } from '../sports';
 import { recordText, winPctOf } from '../lib/record';
 import { hasScores } from '../lib/gameScoring';
 
@@ -23,7 +23,7 @@ export default function PlayerProfile() {
   const lp = useLeaguePath();
   const { sport, slug, leagueName } = useLeague();
   // Partners-only sports have a single format, so the All/1v1/2v2 filter hides.
-  const formats = gameTypes(sport);
+  const formats = recordTypes(sport);
   const { user: currentUser, setUser, loading: authLoading } = useAuth();
   // ?edit=1 (from the account menu's "Edit profile") opens the editor on load.
   const [searchParams, setSearchParams] = useSearchParams();
@@ -52,7 +52,7 @@ export default function PlayerProfile() {
   // Data export state
   const [exportingData, setExportingData] = useState(false);
 
-  // Career-stats game-type filter: 'all' | '1v1' | '2v2'
+  // Career-stats game-type filter: 'all' or one of `formats`
   const [gameType, setGameType] = useState('all');
   const [playerError, setPlayerError] = useState(false);
 
@@ -66,26 +66,36 @@ export default function PlayerProfile() {
       achievementsApi.forUser(id),
       statsApi.weather({ user_id: id }),
       statsApi.venue({ user_id: id }),
-      standingsApi.history(id),
       gamesApi.list({ user_id: id, limit: 10 }),
       usersApi.list(),
-    ]).then(([ach, ws, vs, hist, games, users]) => {
+    ]).then(([ach, ws, vs, games, users]) => {
       setAchievements(ach);
       setWeatherStats(ws);
       setVenueStats(vs);
-      setHistory(hist);
       setRecentGames(games.games || []);
       setAllUsers(users);
     }).finally(() => setLoading(false));
   }, [id]);
 
-  // Career stats are league-scoped and honor the 1v1/2v2 toggle, so refetch the
-  // player (and only the player) when the game-type filter changes.
+  // Career stats and the win% chart are league-scoped and honor the game-type
+  // toggle, so refetch them (and only them) when the game-type filter changes.
+  // They're set together so the chart always matches the record above it, and a
+  // slow reply for a filter the person has moved on from is dropped.
   useEffect(() => {
+    let stale = false;
     const params = gameType === 'all' ? undefined : { type: gameType };
-    usersApi.get(id, params)
-      .then((p) => { setPlayer(p); setPlayerError(false); })
-      .catch(() => setPlayerError(true));
+    Promise.all([
+      usersApi.get(id, params),
+      standingsApi.history(id, params).catch(() => []),
+    ])
+      .then(([p, hist]) => {
+        if (stale) return;
+        setPlayer(p);
+        setHistory(hist);
+        setPlayerError(false);
+      })
+      .catch(() => { if (!stale) setPlayerError(true); });
+    return () => { stale = true; };
   }, [id, gameType]);
 
   // Load H2H vs all opponents
@@ -208,7 +218,8 @@ export default function PlayerProfile() {
 
   const career = player.career || {};
   const winPct = winPctOf(career);
-  const showMargin = !customGame(sport) || hasScores(customGame(sport));
+  // Cutthroat is win/loss only, so no +/- (as on its standings).
+  const showMargin = gameType !== 'cutthroat' && (!customGame(sport) || hasScores(customGame(sport)));
   const avatarSrc = avatarPreview || player.avatar_url;
 
   return (

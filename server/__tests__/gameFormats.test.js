@@ -383,5 +383,5 @@ test('odds count only this game\'s meetings, with the two on opposite sides', as
   const wins = one(`SELECT COUNT(*) AS n FROM game_participants gp JOIN games g ON g.id = gp.game_id
     WHERE g.league_id = ? AND g.game_type = '1v1' AND gp.user_id = 1 AND gp.is_winner = 1
       AND EXISTS (SELECT 1 FROM game_participants o WHERE o.game_id = g.id AND o.user_id = 2)`, LEAGUES.stones).n;
-  expect((await odds('stones')).explanation).toContain(`Al has won ${wins} of those meetings`);
+  expect((await odds('stones')).explanation).toMatch(new RegExp(`head-to-head games, Al has won ${wins}\\.$`));
 });

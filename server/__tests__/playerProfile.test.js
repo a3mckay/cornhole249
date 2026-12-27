@@ -91,6 +91,21 @@ describe('Player profile league scoping', () => {
   });
 });
 
+describe('Cutthroat filter', () => {
+  test('?type=cutthroat narrows both the career record and the win% history', async () => {
+    rawTestDb.prepare(`INSERT INTO leagues (id, slug, name, sport, is_public, plan) VALUES (3, 'pool249', 'Pool249', 'pool', 1, 'pro')`).run();
+    [['1v1', 1], ['cutthroat', 0], ['2v2', 1], ['cutthroat', 1]].forEach(([game_type, is_winner]) => {
+      addParticipant(addGame({ league_id: 3, game_type }), 1, { is_winner });
+    });
+
+    const { career, seasons } = (await request(app).get('/api/l/pool249/users/1?type=cutthroat')).body;
+    expect(career).toMatchObject({ gp: 2, wins: 1, losses: 1 });
+    expect(seasons).toMatchObject([{ season: 2026, gp: 2 }]);
+    const history = (await request(app).get('/api/l/pool249/standings/history/1?type=cutthroat')).body;
+    expect(history.map((h) => h.cumulative_win_pct)).toEqual([0, 50]);
+  });
+});
+
 describe('Stats endpoints honor game-type filter', () => {
   test('performers ?type=2v2 only counts 2v2 games', async () => {
     const res = await request(app).get('/api/l/cornhole249/stats/performers?type=2v2');
@@ -107,5 +122,19 @@ describe('Stats endpoints honor game-type filter', () => {
     const andrew = res.body.find((s) => s.user_id === 1);
     expect(andrew.gp).toBe(1);
     expect(andrew.max_win_streak).toBe(1);
+  });
+
+  test('?type=cutthroat only counts cutthroat games, in rankings, streaks and the games list', async () => {
+    rawTestDb.prepare(`INSERT INTO leagues (id, slug, name, sport, is_public, plan) VALUES (3, 'pool249', 'Pool249', 'pool', 1, 'pro')`).run();
+    [['1v1', 1], ['cutthroat', 0], ['2v2', 1], ['cutthroat', 1]].forEach(([game_type, is_winner]) => {
+      addParticipant(addGame({ league_id: 3, game_type }), 1, { is_winner });
+    });
+    const get = async (path) => (await request(app).get(`/api/l/pool249/${path}type=cutthroat`)).body;
+
+    expect((await get('stats/performers?')).top).toMatchObject([{ user_id: 1, gp: 2, wins: 1, losses: 1 }]);
+    expect(await get('stats/streaks?')).toMatchObject([{ user_id: 1, gp: 2, max_win_streak: 1 }]);
+    const { games, total } = await get('games?');
+    expect(Number(total)).toBe(2);
+    expect(games.map((g) => g.game_type)).toEqual(['cutthroat', 'cutthroat']);
   });
 });

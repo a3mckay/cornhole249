@@ -47,7 +47,8 @@ export const SPORTS = {
     scoreModel: 'racks', // numeric only in race-to-N leagues; else win/loss
     outdoor: false, // indoor — hide weather card/badge
     formats: ['1v1', '2v2'],
-    formatLabels: { '1v1': 'Singles', '2v2': 'Doubles', players: 'Players' },
+    variantFormats: ['cutthroat'], // its own game_type, picked as a variant when logging
+    formatLabels: { '1v1': 'Singles', '2v2': 'Doubles', cutthroat: 'Cutthroat', players: 'Players' },
     scoringRules: false,
     raceToTarget: true,
     chrome: {
@@ -205,6 +206,11 @@ export function hasNamedTeams(key) {
 /** Everything the league can log: team formats, plus 'ffa' for stored games. */
 export function gameTypes(key) {
   return getSport(key).gameTypes || sportFormats(key);
+}
+
+/** Every kind of game that records and lists can be narrowed to: adds pool's cutthroat. */
+export function recordTypes(key) {
+  return [...gameTypes(key), ...(getSport(key).variantFormats || [])];
 }
 
 /** Team formats a sport plays, e.g. ['1v1','2v2'] or ['2v2'] (partners-only). */

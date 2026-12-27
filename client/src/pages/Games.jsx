@@ -5,7 +5,7 @@ import GameCard from '../components/GameCard';
 import DateStrip from '../components/DateStrip';
 import { useAuth } from '../hooks/useAuth';
 import { useLeaguePath, useLeague } from '../contexts/LeagueContext';
-import { gameTypes, formatLabel, customGame } from '../sports';
+import { recordTypes, formatLabel, customGame } from '../sports';
 import { gameSides, hasScores, placeLabel } from '../lib/gameScoring';
 
 const CURRENT_YEAR = new Date().getFullYear();
@@ -111,7 +111,7 @@ export default function Games() {
   const lp = useLeaguePath();
   const { sport } = useLeague();
   // Format filter only makes sense when the sport plays more than one format.
-  const formats = gameTypes(sport);
+  const formats = recordTypes(sport);
   const [games, setGames] = useState([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
